@@ -1,9 +1,11 @@
 name: Release
 
 on:
+  # Android releases are suspended for now. Match Android's own v<versionCode>
+  # tags only; the Linux release tags use the ventox-v* namespace.
   push:
     tags:
-      - 'v*'
+      - 'v[0-9]*'
   workflow_dispatch:
 
 permissions:
