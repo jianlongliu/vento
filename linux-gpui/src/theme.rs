@@ -426,15 +426,17 @@ pub const SESSION_TEXT_TERTIARY: Rgba = rgb(0x9399b2);
 pub const SESSION_ACCENT: Rgba = rgb(0x89b4fa);
 
 // Type scale.
-pub const TEXT_LARGE_TITLE: Pixels = px(26.);
+pub const TEXT_LARGE_TITLE: Pixels = px(24.);
+pub const TEXT_MODAL_TITLE: Pixels = px(19.);
 pub const TEXT_TITLE: Pixels = px(17.);
 pub const TEXT_BODY: Pixels = px(13.);
+pub const TEXT_CONTROL: Pixels = px(12.5);
 pub const TEXT_SMALL: Pixels = px(11.5);
 pub const TEXT_MICRO: Pixels = px(10.5);
 
 // Spacing.
 pub const SIDEBAR_WIDTH: Pixels = px(236.);
-pub const CONTENT_PADDING: Pixels = px(28.);
+pub const CONTENT_PADDING: Pixels = px(24.);
 pub const CARD_WIDTH: Pixels = px(268.);
 
 pub const WEIGHT_REGULAR: FontWeight = FontWeight::NORMAL;

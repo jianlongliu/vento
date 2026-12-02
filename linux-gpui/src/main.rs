@@ -7,6 +7,7 @@
 
 mod about;
 mod app;
+mod assets;
 mod keys;
 mod model;
 mod passwords;
@@ -18,6 +19,7 @@ mod text_input;
 mod theme;
 
 use app::VentoxApp;
+use assets::Assets;
 use gpui::{
     App, Application, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions,
     prelude::*, px, size,
@@ -57,21 +59,23 @@ fn main() {
     let settings = settings::load();
     theme::apply(theme::palette_for(settings.theme, None));
 
-    Application::new().run(move |cx: &mut App| {
-        passwords::init(cx);
-        cx.bind_keys(text_input::key_bindings());
-        if let Some(address) = connect {
-            let connection = connection_from_address(&address, backend.as_deref(), admin);
-            let password = std::env::var("VENTOX_PASSWORD").unwrap_or_default();
-            if let Err(e) = session::open(connection, password, true, cx) {
-                log::error!("could not start the session: {e}");
+    Application::new()
+        .with_assets(Assets)
+        .run(move |cx: &mut App| {
+            passwords::init(cx);
+            cx.bind_keys(text_input::key_bindings());
+            if let Some(address) = connect {
+                let connection = connection_from_address(&address, backend.as_deref(), admin);
+                let password = std::env::var("VENTOX_PASSWORD").unwrap_or_default();
+                if let Err(e) = session::open(connection, password, true, cx) {
+                    log::error!("could not start the session: {e}");
+                    open_manager(cx);
+                }
+            } else {
                 open_manager(cx);
             }
-        } else {
-            open_manager(cx);
-        }
-        cx.activate(true);
-    });
+            cx.activate(true);
+        });
 }
 
 fn list_backends() {

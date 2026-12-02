@@ -13,7 +13,7 @@ use crate::about;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ScrollHandle,
-    SharedString, Window, div, px, relative, rgba,
+    SharedString, Window, div, px, relative, rgba, svg,
 };
 
 use crate::model::{Connection, Protocol};
@@ -608,8 +608,6 @@ impl VentoxApp {
             .h(px(38.))
             .flex_shrink_0()
             .bg(theme::sidebar_bg())
-            .border_b_1()
-            .border_color(theme::border_soft())
             .child(
                 div()
                     .id("titlebar-brand")
@@ -621,23 +619,16 @@ impl VentoxApp {
                     .pr(px(14.))
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(18.))
-                            .rounded_sm()
-                            .bg(theme::accent())
-                            .text_color(theme::accent_text())
-                            .text_size(px(9.5))
-                            .font_weight(theme::WEIGHT_BOLD)
-                            .child("V"),
+                        svg()
+                            .path("icons/ventox.svg")
+                            .size(px(20.))
+                            .text_color(theme::accent()),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(theme::TEXT_CONTROL)
                             .font_weight(theme::WEIGHT_MEDIUM)
-                            .text_color(theme::text_secondary())
+                            .text_color(theme::text())
                             .child("Ventox"),
                     ),
             )
@@ -654,9 +645,9 @@ impl VentoxApp {
                     .items_center()
                     .gap(px(2.))
                     .pr(px(8.))
-                    .child(window_button("−", WindowButton::Minimize))
-                    .child(window_button("□", WindowButton::Zoom))
-                    .child(window_button("✕", WindowButton::Close)),
+                    .child(window_button("icons/minimize.svg", WindowButton::Minimize))
+                    .child(window_button("icons/maximize.svg", WindowButton::Zoom))
+                    .child(window_button("icons/close.svg", WindowButton::Close)),
             )
     }
 
@@ -687,7 +678,7 @@ impl VentoxApp {
                     .px(px(18.))
                     .pt(px(6.))
                     .pb(px(6.))
-                    .text_size(px(10.5))
+                    .text_size(theme::TEXT_MICRO)
                     .font_weight(theme::WEIGHT_SEMIBOLD)
                     .text_color(theme::text_tertiary())
                     .child("Connections"),
@@ -739,14 +730,14 @@ impl VentoxApp {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(px(12.5))
+                                            .text_size(theme::TEXT_BODY)
                                             .font_weight(theme::WEIGHT_MEDIUM)
                                             .child(c.name.clone()),
                                     )
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(px(10.5))
+                                            .text_size(theme::TEXT_MICRO)
                                             .text_color(theme::text_tertiary())
                                             .child(c.address()),
                                     ),
@@ -782,12 +773,12 @@ impl VentoxApp {
                             .rounded_md()
                             .cursor_pointer()
                             .hover(|s| s.bg(theme::surface_hover()))
-                            .text_size(theme::TEXT_SMALL)
+                            .text_size(theme::TEXT_CONTROL)
                             .text_color(theme::text_secondary())
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.open_settings(window, cx)),
                             )
-                            .child(div().text_size(px(13.)).child("⚙"))
+                            .child(div().text_size(theme::TEXT_BODY).child("⚙"))
                             .child("Settings"),
                     )
                     .child(
@@ -797,7 +788,7 @@ impl VentoxApp {
                             .justify_between()
                             .h(px(28.))
                             .px(px(10.))
-                            .text_size(px(9.5))
+                            .text_size(theme::TEXT_MICRO)
                             .text_color(theme::text_tertiary())
                             .child(format!("Ventox {}", env!("CARGO_PKG_VERSION")))
                             .child("GPL-3.0"),
@@ -821,11 +812,11 @@ impl VentoxApp {
             .child(
                 div()
                     .flex()
-                    .items_end()
+                    .items_center()
                     .justify_between()
                     .px(theme::CONTENT_PADDING)
-                    .pt(px(28.))
-                    .pb(px(20.))
+                    .pt(px(24.))
+                    .pb(px(16.))
                     .child(
                         div()
                             .flex()
@@ -863,7 +854,7 @@ impl VentoxApp {
                     .flex_1()
                     .overflow_y_scroll()
                     .px(theme::CONTENT_PADDING)
-                    .pb(px(28.))
+                    .pb(theme::CONTENT_PADDING)
                     .child(if filtered.is_empty() {
                         empty_state(!self.query.trim().is_empty(), cx)
                     } else {
@@ -951,20 +942,29 @@ impl VentoxApp {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(11.5))
+                                    .text_size(theme::TEXT_BODY)
                                     .font_weight(theme::WEIGHT_SEMIBOLD)
                                     .child(connection.name.clone()),
                             )
                             .child(
                                 div()
-                                    .truncate()
-                                    .text_size(px(10.))
-                                    .text_color(theme::text_tertiary())
-                                    .child(format!(
-                                        "{} · {}",
-                                        connection.protocol.label(),
-                                        connection.address()
-                                    )),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_size(theme::TEXT_MICRO)
+                                            .text_color(connection.protocol.color())
+                                            .child(connection.protocol.label()),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(theme::TEXT_MICRO)
+                                            .text_color(theme::text_tertiary())
+                                            .child(connection.address()),
+                                    ),
                             ),
                     )
                     .child(context_menu_item("Connect", 0, false, menu.index, cx))
@@ -1032,9 +1032,9 @@ impl VentoxApp {
                             .flex()
                             .items_start()
                             .justify_between()
-                            .px(px(22.))
-                            .pt(px(20.))
-                            .pb(px(14.))
+                            .px(px(24.))
+                            .pt(px(22.))
+                            .pb(px(16.))
                             .child(
                                 div()
                                     .flex()
@@ -1042,7 +1042,7 @@ impl VentoxApp {
                                     .gap(px(3.))
                                     .child(
                                         div()
-                                            .text_size(px(18.))
+                                            .text_size(theme::TEXT_MODAL_TITLE)
                                             .font_weight(theme::WEIGHT_SEMIBOLD)
                                             .child("Quick connect"),
                                     )
@@ -1063,7 +1063,7 @@ impl VentoxApp {
                             .py(px(8.))
                             .rounded_md()
                             .bg(theme::fade(theme::red(), 0.12))
-                            .text_size(px(11.5))
+                            .text_size(theme::TEXT_SMALL)
                             .text_color(theme::red())
                             .child(notice.clone())
                     }))
@@ -1072,12 +1072,12 @@ impl VentoxApp {
                             .flex()
                             .flex_col()
                             .gap(px(14.))
-                            .px(px(22.))
+                            .px(px(24.))
                             .pb(px(18.))
                             .child(field("ADDRESS", quick.address.clone()))
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(theme::TEXT_MICRO)
                                     .text_color(theme::text_tertiary())
                                     .child("Port defaults to 5900."),
                             )
@@ -1108,7 +1108,7 @@ impl VentoxApp {
                             .items_center()
                             .justify_end()
                             .gap(px(8.))
-                            .px(px(22.))
+                            .px(px(24.))
                             .py(px(14.))
                             .border_t_1()
                             .border_color(theme::border_soft())
@@ -1119,12 +1119,12 @@ impl VentoxApp {
                                     .flex()
                                     .items_center()
                                     .h(px(32.))
-                                    .px(px(16.))
+                                    .px(px(14.))
                                     .rounded_lg()
                                     .bg(theme::accent())
                                     .hover(|s| s.bg(theme::accent_hover()))
                                     .cursor_pointer()
-                                    .text_size(px(12.5))
+                                    .text_size(theme::TEXT_CONTROL)
                                     .font_weight(theme::WEIGHT_SEMIBOLD)
                                     .text_color(theme::accent_text())
                                     .on_click(
@@ -1185,7 +1185,7 @@ impl VentoxApp {
                                     .gap(px(3.))
                                     .child(
                                         div()
-                                            .text_size(px(19.))
+                                            .text_size(theme::TEXT_MODAL_TITLE)
                                             .font_weight(theme::WEIGHT_SEMIBOLD)
                                             .child("Settings"),
                                     )
@@ -1211,10 +1211,10 @@ impl VentoxApp {
                             .overflow_y_scroll()
                             .child(
                                 div()
-                                    .text_size(px(9.5))
+                                    .text_size(theme::TEXT_MICRO)
                                     .font_weight(theme::WEIGHT_SEMIBOLD)
                                     .text_color(theme::text_tertiary())
-                                    .child("APPEARANCE"),
+                                    .child("Appearance"),
                             )
                             .child(
                                 div()
@@ -1227,7 +1227,7 @@ impl VentoxApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(theme::TEXT_MICRO)
                                     .text_color(theme::text_tertiary())
                                     .child(
                                         "Auto uses omarchy's wallpaper colors, falling back to system light/dark.",
@@ -1235,7 +1235,7 @@ impl VentoxApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(9.5))
+                                    .text_size(theme::TEXT_MICRO)
                                     .font_weight(theme::WEIGHT_SEMIBOLD)
                                     .text_color(theme::text_tertiary())
                                     .child("New connections"),
@@ -1266,10 +1266,10 @@ impl VentoxApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(9.5))
+                                    .text_size(theme::TEXT_MICRO)
                                     .font_weight(theme::WEIGHT_SEMIBOLD)
                                     .text_color(theme::text_tertiary())
-                                    .child("ABOUT"),
+                                    .child("About"),
                             )
                             .child(
                                 div()
@@ -1278,13 +1278,13 @@ impl VentoxApp {
                                     .gap(px(2.))
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(theme::TEXT_SMALL)
                                             .text_color(theme::text())
                                             .child("Free software — source: github.com/jianlongliu/vento"),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
+                                            .text_size(theme::TEXT_MICRO)
                                             .text_color(theme::text_tertiary())
                                             .child("If you paid for it, you were overcharged."),
                                     ),
@@ -1314,14 +1314,14 @@ impl VentoxApp {
                                                         div()
                                                             .flex_shrink_0()
                                                             .w(px(105.))
-                                                            .text_size(px(11.))
+                                                            .text_size(theme::TEXT_SMALL)
                                                             .text_color(theme::text_tertiary())
                                                             .child(*label),
                                                     )
                                                     .child(
                                                         div()
                                                             .flex_1()
-                                                            .text_size(px(11.5))
+                                                            .text_size(theme::TEXT_SMALL)
                                                             .text_color(theme::text_secondary())
                                                             .child(value.clone()),
                                                     )
@@ -1344,11 +1344,11 @@ impl VentoxApp {
                                     .flex()
                                     .items_center()
                                     .h(px(32.))
-                                    .px(px(16.))
+                                    .px(px(14.))
                                     .rounded_lg()
                                     .cursor_pointer()
                                     .hover(|s| s.bg(theme::surface_hover()))
-                                    .text_size(px(12.5))
+                                    .text_size(theme::TEXT_CONTROL)
                                     .text_color(theme::text_secondary())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.settings_open = false;
@@ -1428,7 +1428,7 @@ impl VentoxApp {
                                     .gap(px(3.))
                                     .child(
                                         div()
-                                            .text_size(px(19.))
+                                            .text_size(theme::TEXT_MODAL_TITLE)
                                             .font_weight(theme::WEIGHT_SEMIBOLD)
                                             .child(if is_new {
                                                 "New connection"
@@ -1453,7 +1453,7 @@ impl VentoxApp {
                             .py(px(8.))
                             .rounded_md()
                             .bg(theme::fade(theme::red(), 0.12))
-                            .text_size(px(11.5))
+                            .text_size(theme::TEXT_SMALL)
                             .text_color(theme::red())
                             .child(notice.clone())
                     }))
@@ -1540,11 +1540,11 @@ impl VentoxApp {
                                         .flex()
                                         .items_center()
                                         .h(px(32.))
-                                        .px(px(12.))
+                                        .px(px(14.))
                                         .rounded_lg()
                                         .cursor_pointer()
-                                        .hover(|s| s.bg(rgba(0xff453a1a)))
-                                        .text_size(px(12.5))
+                                        .hover(|s| s.bg(theme::fade(theme::red(), 0.12)))
+                                        .text_size(theme::TEXT_CONTROL)
                                         .text_color(theme::red())
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             let Some(editor) = &mut this.editor else {
@@ -1576,12 +1576,12 @@ impl VentoxApp {
                                             .flex()
                                             .items_center()
                                             .h(px(32.))
-                                            .px(px(16.))
+                                            .px(px(14.))
                                             .rounded_lg()
                                             .bg(theme::accent())
                                             .hover(|s| s.bg(theme::accent_hover()))
                                             .cursor_pointer()
-                                            .text_size(px(12.5))
+                                            .text_size(theme::TEXT_CONTROL)
                                             .font_weight(theme::WEIGHT_SEMIBOLD)
                                             .text_color(theme::accent_text())
                                             .on_click(
@@ -1605,7 +1605,7 @@ enum WindowButton {
     Close,
 }
 
-fn window_button(glyph: &'static str, kind: WindowButton) -> AnyElement {
+fn window_button(icon: &'static str, kind: WindowButton) -> AnyElement {
     let close = matches!(kind, WindowButton::Close);
     let id = match kind {
         WindowButton::Minimize => "window-minimize",
@@ -1620,13 +1620,11 @@ fn window_button(glyph: &'static str, kind: WindowButton) -> AnyElement {
         .size(px(24.))
         .rounded_md()
         .cursor_pointer()
-        .text_size(px(11.))
-        .text_color(theme::text_secondary())
         .hover(move |s| {
             if close {
-                s.bg(theme::red()).text_color(theme::text())
+                s.bg(theme::fade(theme::red(), 0.18))
             } else {
-                s.bg(theme::surface_hover()).text_color(theme::text())
+                s.bg(theme::surface_hover())
             }
         })
         .on_mouse_down(MouseButton::Left, move |_, window, cx| match kind {
@@ -1634,7 +1632,12 @@ fn window_button(glyph: &'static str, kind: WindowButton) -> AnyElement {
             WindowButton::Zoom => window.zoom_window(),
             WindowButton::Close => cx.quit(),
         })
-        .child(glyph)
+        .child(
+            svg()
+                .path(icon)
+                .size(px(14.))
+                .text_color(theme::text_secondary()),
+        )
         .into_any_element()
 }
 
@@ -1671,7 +1674,7 @@ fn theme_card(
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(theme::TEXT_CONTROL)
                         .font_weight(theme::WEIGHT_SEMIBOLD)
                         .text_color(palette.text)
                         .child(choice.label()),
@@ -1679,7 +1682,7 @@ fn theme_card(
                 .when(active, |s| {
                     s.child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(theme::TEXT_CONTROL)
                             .text_color(palette.accent)
                             .child("●"),
                     )
@@ -1687,7 +1690,7 @@ fn theme_card(
         )
         .child(
             div()
-                .text_size(px(9.5))
+                .text_size(theme::TEXT_MICRO)
                 .text_color(palette.text_secondary)
                 .child(choice.description()),
         )
@@ -1719,7 +1722,7 @@ fn quick_connect_button(cx: &mut Context<VentoxApp>) -> AnyElement {
         .id("quick-connect")
         .flex()
         .items_center()
-        .h(px(34.))
+        .h(px(32.))
         .px(px(14.))
         .rounded_lg()
         .bg(theme::surface())
@@ -1727,7 +1730,7 @@ fn quick_connect_button(cx: &mut Context<VentoxApp>) -> AnyElement {
         .border_color(theme::border())
         .hover(|s| s.bg(theme::surface_hover()))
         .cursor_pointer()
-        .text_size(px(12.5))
+        .text_size(theme::TEXT_CONTROL)
         .font_weight(theme::WEIGHT_MEDIUM)
         .text_color(theme::text_secondary())
         .on_click(cx.listener(|this, _, window, cx| this.open_quick_connect(window, cx)))
@@ -1745,7 +1748,7 @@ fn quick_close_button(cx: &mut Context<VentoxApp>) -> AnyElement {
         .rounded_md()
         .cursor_pointer()
         .hover(|s| s.bg(theme::surface_hover()))
-        .text_size(px(13.))
+        .text_size(theme::TEXT_BODY)
         .text_color(theme::text_secondary())
         .on_click(cx.listener(|this, _, _, cx| this.close_quick_connect(cx)))
         .child("✕")
@@ -1762,7 +1765,7 @@ fn settings_close_button(cx: &mut Context<VentoxApp>) -> AnyElement {
         .rounded_md()
         .cursor_pointer()
         .hover(|s| s.bg(theme::surface_hover()))
-        .text_size(px(13.))
+        .text_size(theme::TEXT_BODY)
         .text_color(theme::text_secondary())
         .on_click(cx.listener(|this, _, _, cx| {
             this.settings_open = false;
@@ -1782,7 +1785,7 @@ fn quick_cancel_button(cx: &mut Context<VentoxApp>) -> AnyElement {
         .rounded_lg()
         .cursor_pointer()
         .hover(|s| s.bg(theme::surface_hover()))
-        .text_size(px(12.5))
+        .text_size(theme::TEXT_CONTROL)
         .text_color(theme::text_secondary())
         .on_click(cx.listener(|this, _, _, cx| this.close_quick_connect(cx)))
         .child("Cancel")
@@ -1825,7 +1828,7 @@ fn quick_protocol_pill(
         }))
         .child(
             div()
-                .text_size(px(10.5))
+                .text_size(theme::TEXT_MICRO)
                 .font_weight(theme::WEIGHT_SEMIBOLD)
                 .text_color(if active {
                     protocol.color()
@@ -1837,7 +1840,7 @@ fn quick_protocol_pill(
         .child(
             div()
                 .truncate()
-                .text_size(px(9.))
+                .text_size(px(9.5))
                 .text_color(theme::text_tertiary())
                 .child(protocol.description()),
         )
@@ -1855,14 +1858,14 @@ fn settings_toggle_row(
         .flex()
         .items_center()
         .justify_between()
-        .h(px(28.))
+        .h(px(30.))
         .rounded_md()
         .cursor_pointer()
         .hover(|s| s.bg(theme::surface_hover()))
         .child(
             div()
                 .px(px(4.))
-                .text_size(px(12.))
+                .text_size(theme::TEXT_CONTROL)
                 .text_color(theme::text_secondary())
                 .child(label),
         )
@@ -1914,7 +1917,7 @@ const PASSWORD_HINT_VNC: &str = "For VNC, leave Username empty and enter the VNC
 
 fn password_hint(text: &'static str) -> AnyElement {
     div()
-        .text_size(px(10.5))
+        .text_size(theme::TEXT_MICRO)
         .text_color(theme::text_tertiary())
         .child(text)
         .into_any_element()
@@ -1939,13 +1942,13 @@ fn new_connection_button(cx: &mut Context<VentoxApp>) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(6.))
-        .h(px(34.))
+        .h(px(32.))
         .px(px(14.))
         .rounded_lg()
         .bg(theme::accent())
         .hover(|s| s.bg(theme::accent_hover()))
         .cursor_pointer()
-        .text_size(px(12.5))
+        .text_size(theme::TEXT_CONTROL)
         .font_weight(theme::WEIGHT_SEMIBOLD)
         .text_color(theme::accent_text())
         .on_click(cx.listener(|this, _, window, cx| this.open_new_editor(window, cx)))
@@ -1980,7 +1983,7 @@ fn empty_state(searching: bool, cx: &mut Context<VentoxApp>) -> AnyElement {
             .border_1()
             .border_color(theme::border())
             .hover(|s| s.bg(theme::surface_hover()))
-            .text_size(px(12.))
+            .text_size(theme::TEXT_CONTROL)
             .text_color(theme::text_secondary())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.query_input
@@ -2042,7 +2045,7 @@ fn empty_state(searching: bool, cx: &mut Context<VentoxApp>) -> AnyElement {
                             .pt(px(4.))
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(theme::TEXT_MICRO)
                                     .text_color(theme::text_secondary())
                                     .child("Supports"),
                             )
@@ -2071,7 +2074,7 @@ fn context_menu_item(
         .px(px(10.))
         .rounded_md()
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(theme::TEXT_CONTROL)
         .text_color(if danger { theme::red() } else { theme::text() })
         .hover(move |s| {
             if danger {
@@ -2155,7 +2158,7 @@ fn connection_card(
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(9.5))
+                                .text_size(theme::TEXT_MICRO)
                                 .text_color(theme::text_tertiary())
                                 .child(connection.last_used.clone()),
                         ),
@@ -2203,7 +2206,7 @@ fn protocol_chip(protocol: Protocol) -> impl IntoElement {
         .py(px(2.))
         .rounded_sm()
         .bg(theme::fade(protocol.color(), 0.14))
-        .text_size(px(9.))
+        .text_size(theme::TEXT_MICRO)
         .font_weight(theme::WEIGHT_SEMIBOLD)
         .text_color(protocol.color())
         .child(protocol.label())
@@ -2217,7 +2220,7 @@ fn protocol_family(protocol: Protocol) -> AnyElement {
         .child(div().size(px(5.)).rounded_full().bg(protocol.color()))
         .child(
             div()
-                .text_size(px(10.5))
+                .text_size(theme::TEXT_MICRO)
                 .text_color(theme::text_secondary())
                 .child(protocol.family()),
         )
@@ -2231,7 +2234,6 @@ fn preview(connection: &Connection) -> impl IntoElement {
         .h(px(104.))
         .w_full()
         .overflow_hidden()
-        .bg(theme::surface())
         .child(div().absolute().inset_0().bg(theme::fade(color, 0.10)))
         .child(
             div()
@@ -2243,42 +2245,25 @@ fn preview(connection: &Connection) -> impl IntoElement {
                 .text_color(theme::fade(color, 0.08))
                 .child(connection.protocol.label()),
         )
-        .child(
-            div()
-                .absolute()
-                .left(px(14.))
-                .top(px(12.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .px(px(7.))
-                        .py(px(2.))
-                        .rounded_sm()
-                        .bg(rgba(0x00000033))
-                        .text_size(px(9.))
-                        .font_weight(theme::WEIGHT_SEMIBOLD)
-                        .text_color(color)
-                        .child(connection.protocol.label()),
-                )
-                .when(connection.online, |s| {
-                    s.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .px(px(6.))
-                            .py(px(2.))
-                            .rounded_sm()
-                            .bg(rgba(0x00000033))
-                            .text_size(px(9.))
-                            .text_color(theme::green())
-                            .child(div().size(px(4.)).rounded_full().bg(theme::green()))
-                            .child("Online"),
-                    )
-                }),
-        )
+        .when(connection.online, |s| {
+            s.child(
+                div()
+                    .absolute()
+                    .right(px(14.))
+                    .top(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .px(px(6.))
+                    .py(px(2.))
+                    .rounded_sm()
+                    .bg(rgba(0x00000033))
+                    .text_size(theme::TEXT_MICRO)
+                    .text_color(theme::green())
+                    .child(div().size(px(4.)).rounded_full().bg(theme::green()))
+                    .child("Online"),
+            )
+        })
         .child(
             div()
                 .absolute()
@@ -2292,7 +2277,7 @@ fn preview(connection: &Connection) -> impl IntoElement {
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(10.5))
+                        .text_size(theme::TEXT_MICRO)
                         .text_color(theme::text_secondary())
                         .child(connection.protocol.description()),
                 ),
@@ -2327,7 +2312,7 @@ fn field_fixed(
 
 fn section_label(label: &'static str) -> impl IntoElement {
     div()
-        .text_size(px(9.5))
+        .text_size(theme::TEXT_MICRO)
         .font_weight(theme::WEIGHT_SEMIBOLD)
         .text_color(theme::text_tertiary())
         .child(label)
@@ -2400,7 +2385,7 @@ fn protocol_option(
         }))
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(theme::TEXT_SMALL)
                 .font_weight(theme::WEIGHT_SEMIBOLD)
                 .text_color(if active {
                     protocol.color()
@@ -2412,7 +2397,7 @@ fn protocol_option(
         .child(
             div()
                 .truncate()
-                .text_size(px(9.))
+                .text_size(px(9.5))
                 .text_color(theme::text_tertiary())
                 .child(protocol.description()),
         )
@@ -2437,7 +2422,7 @@ fn toggle_row(
         .child(
             div()
                 .px(px(4.))
-                .text_size(px(12.))
+                .text_size(theme::TEXT_CONTROL)
                 .text_color(theme::text_secondary())
                 .child(label),
         )
@@ -2492,7 +2477,7 @@ fn close_button(cx: &mut Context<VentoxApp>) -> impl IntoElement {
         .rounded_md()
         .cursor_pointer()
         .hover(|s| s.bg(theme::surface_hover()))
-        .text_size(px(13.))
+        .text_size(theme::TEXT_BODY)
         .text_color(theme::text_secondary())
         .on_click(cx.listener(|this, _, _, cx| this.close_editor(cx)))
         .child("✕")
@@ -2508,7 +2493,7 @@ fn ghost_button(label: &'static str, cx: &mut Context<VentoxApp>) -> impl IntoEl
         .rounded_lg()
         .cursor_pointer()
         .hover(|s| s.bg(theme::surface_hover()))
-        .text_size(px(12.5))
+        .text_size(theme::TEXT_CONTROL)
         .text_color(theme::text_secondary())
         .on_click(cx.listener(|this, _, _, cx| this.close_editor(cx)))
         .child(label)
