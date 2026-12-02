@@ -223,6 +223,12 @@ pub struct SessionWindow {
     password: gpui::Entity<TextInput>,
     info_open: bool,
     scale: ScaleMode,
+    /// The floating session toolbar: shown at first, then hidden after a few
+    /// seconds unless the pointer is on it; moving to the top edge shows it
+    /// again.
+    toolbar_visible: bool,
+    toolbar_hovered: bool,
+    toolbar_generation: u64,
     last_frame: Option<Instant>,
     send_clipboard: bool,
     receive_clipboard: bool,
@@ -300,7 +306,7 @@ impl SessionWindow {
 
         let event_task = spawn_events(cx, &mailbox, wake_rx, generation);
 
-        Self {
+        let mut this = Self {
             connection,
             backend,
             _mailbox: mailbox,
@@ -316,6 +322,9 @@ impl SessionWindow {
             password,
             info_open: false,
             scale: ScaleMode::Auto,
+            toolbar_visible: true,
+            toolbar_hovered: false,
+            toolbar_generation: 0,
             last_frame: None,
             send_clipboard,
             receive_clipboard,
@@ -335,7 +344,32 @@ impl SessionWindow {
             buttons: 0,
             pointer: (0, 0),
             synthetic_modifiers: HashMap::new(),
+        };
+        this.schedule_toolbar_hide(cx);
+        this
+    }
+
+    fn show_toolbar(&mut self, cx: &mut Context<Self>) {
+        if !self.toolbar_visible {
+            self.toolbar_visible = true;
+            cx.notify();
         }
+        self.schedule_toolbar_hide(cx);
+    }
+
+    fn schedule_toolbar_hide(&mut self, cx: &mut Context<Self>) {
+        self.toolbar_generation = self.toolbar_generation.wrapping_add(1);
+        let generation = self.toolbar_generation;
+        cx.spawn(async move |this, cx| {
+            smol::Timer::after(Duration::from_secs(3)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.toolbar_generation == generation && !this.toolbar_hovered {
+                    this.toolbar_visible = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn handle_events(&mut self, events: Vec<Event>, cx: &mut Context<Self>) {
@@ -682,9 +716,17 @@ impl SessionWindow {
         }
     }
 
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window) {
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.prompt.is_some() {
             return;
+        }
+        if event.position.y <= px(64.) {
+            self.show_toolbar(cx);
         }
         self.send_pointer(window, event.position, self.buttons);
     }
@@ -885,7 +927,9 @@ impl Render for SessionWindow {
                     .on_key_down(cx.listener(|this, event, _, cx| this.on_key_down(event, cx)))
                     .on_key_up(cx.listener(|this, event, _, _cx| this.on_key_up(event)))
                     .on_mouse_move(
-                        cx.listener(|this, event, window, _cx| this.on_mouse_move(event, window)),
+                        cx.listener(|this, event, window, cx| {
+                            this.on_mouse_move(event, window, cx)
+                        }),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1034,7 +1078,7 @@ impl SessionWindow {
     }
 
     fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if matches!(self.state, State::Closed { .. }) {
+        if !self.toolbar_visible || matches!(self.state, State::Closed { .. }) {
             return div().into_any_element();
         }
         let fullscreen = window.is_fullscreen();
@@ -1059,6 +1103,17 @@ impl SessionWindow {
                     .border_1()
                     .border_color(rgba(0xffffff14))
                     .shadow_lg()
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        this.toolbar_hovered = *hovered;
+                        if *hovered {
+                            // A pointer on the toolbar keeps it up; cancel
+                            // any hide that was already on its way.
+                            this.toolbar_visible = true;
+                            this.toolbar_generation = this.toolbar_generation.wrapping_add(1);
+                        } else {
+                            this.schedule_toolbar_hide(cx);
+                        }
+                    }))
                     .child(toolbar_button("Auto", 0, self.scale == ScaleMode::Auto, cx))
                     .child(toolbar_button(
                         "1:1",
