@@ -24,6 +24,8 @@ jobs:
 
   control:
     name: Control
+    # Android is suspended; re-enable with the app job when Android work resumes.
+    if: false
     runs-on: ubuntu-latest
     steps:
       # self-contained, doesn't need ndk/rust/third_party
@@ -51,6 +53,8 @@ jobs:
 
   app:
     name: App
+    # Android is suspended; re-enable when Android work resumes.
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
