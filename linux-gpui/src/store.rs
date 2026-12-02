@@ -222,6 +222,19 @@ mod tests {
     }
 
     #[test]
+    fn pinned_survives_and_an_old_record_defaults_to_off() {
+        let mut connection = connection(Protocol::VncTigerVnc);
+        connection.pinned = true;
+        let decoded = decode(&encode(&[connection]).unwrap()).unwrap();
+        assert!(decoded[0].pinned);
+
+        let old = br#"{"version":1,"connections":[
+            {"name":"Old","host":"example.test","port":5900,"protocol":"tigervnc","username":""}
+        ]}"#;
+        assert!(!decode(old).unwrap()[0].pinned);
+    }
+
+    #[test]
     fn a_broken_file_is_an_error_not_an_empty_library() {
         assert!(decode(b"not json").is_err());
     }
