@@ -36,6 +36,8 @@ struct StoredConnection {
     save_password: bool,
     #[serde(default)]
     admin: bool,
+    #[serde(default)]
+    pinned: bool,
 }
 
 fn yes() -> bool {
@@ -55,6 +57,7 @@ impl From<&Connection> for StoredConnection {
             grab_keyboard: c.grab_keyboard,
             save_password: c.save_password,
             admin: c.admin,
+            pinned: c.pinned,
         }
     }
 }
@@ -74,6 +77,7 @@ impl From<StoredConnection> for Connection {
             grab_keyboard: c.grab_keyboard,
             save_password: c.save_password,
             admin: c.admin,
+            pinned: c.pinned,
         }
     }
 }
@@ -168,6 +172,7 @@ mod tests {
             grab_keyboard: true,
             save_password: true,
             admin: false,
+            pinned: false,
         }
     }
 

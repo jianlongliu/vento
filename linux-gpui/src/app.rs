@@ -325,6 +325,10 @@ impl VentoxApp {
         } else {
             name
         };
+        let pinned = editor
+            .existing
+            .map(|index| self.connections[index].pinned)
+            .unwrap_or(false);
         let connection = Connection {
             name,
             host,
@@ -338,6 +342,7 @@ impl VentoxApp {
             grab_keyboard: editor.grab_keyboard,
             save_password: editor.save_password,
             admin: editor.admin,
+            pinned,
         };
         // Saving a connection keeps its password for this run, and, when
         // asked to, across runs in the encrypted secrets file.
@@ -471,6 +476,7 @@ impl VentoxApp {
                     grab_keyboard: self.settings.grab_keyboard,
                     save_password: false,
                     admin: false,
+                    pinned: false,
                 };
                 let password = quick.password.read(cx).content();
                 self.quick_connect = None;
@@ -496,6 +502,20 @@ impl VentoxApp {
             self.connections.remove(index);
         }
         self.selected = None;
+        if self.persist
+            && let Err(e) = store::save(&self.connections)
+        {
+            log::warn!("could not write {}: {e}", store::path().display());
+        }
+        cx.notify();
+    }
+
+    fn toggle_pin(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.context_menu = None;
+        let Some(connection) = self.connections.get_mut(index) else {
+            return;
+        };
+        connection.pinned = !connection.pinned;
         if self.persist
             && let Err(e) = store::save(&self.connections)
         {
@@ -548,7 +568,7 @@ impl VentoxApp {
 
     fn filtered_indices(&self, connections: &[Connection]) -> Vec<usize> {
         let query = self.query.trim().to_lowercase();
-        connections
+        let mut indices: Vec<usize> = connections
             .iter()
             .enumerate()
             .filter(|(_, c)| {
@@ -558,7 +578,10 @@ impl VentoxApp {
                     || c.protocol.label().to_lowercase().contains(&query)
             })
             .map(|(i, _)| i)
-            .collect()
+            .collect();
+        // Stable: pinned connections first, everything else in its stored order.
+        indices.sort_by_key(|&index| !connections[index].pinned);
+        indices
     }
 }
 
@@ -887,7 +910,7 @@ impl VentoxApp {
         let x = f32::from(menu.position.x);
         let y = f32::from(menu.position.y);
         let menu_w = 208.0;
-        let menu_h = 150.0;
+        let menu_h = 180.0;
         let left = if x + menu_w + 8.0 > window_w {
             (x - menu_w).max(8.0)
         } else {
@@ -969,6 +992,17 @@ impl VentoxApp {
                     )
                     .child(context_menu_item("Connect", 0, false, menu.index, cx))
                     .child(context_menu_item("Edit", 1, false, menu.index, cx))
+                    .child(context_menu_item(
+                        if connection.pinned {
+                            "Unpin"
+                        } else {
+                            "Pin to top"
+                        },
+                        3,
+                        false,
+                        menu.index,
+                        cx,
+                    ))
                     .child(
                         div()
                             .mx(px(8.))
@@ -2131,7 +2165,8 @@ fn context_menu_item(
         .on_click(cx.listener(move |this, _, window, cx| match kind {
             0 => this.connect_connection(index, cx),
             1 => this.open_editor(index, window, cx),
-            _ => this.delete_connection(index, cx),
+            2 => this.delete_connection(index, cx),
+            _ => this.toggle_pin(index, cx),
         }))
         .child(label)
         .into_any_element()

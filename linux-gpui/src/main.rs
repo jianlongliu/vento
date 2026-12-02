@@ -142,5 +142,6 @@ fn connection_from_address(address: &str, backend: Option<&str>, admin: bool) ->
         grab_keyboard: true,
         save_password: false,
         admin,
+        pinned: false,
     }
 }
