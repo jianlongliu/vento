@@ -1196,7 +1196,7 @@ impl VentoxApp {
                                             .child("Appearance and versions"),
                                     ),
                             )
-                            .child(quick_close_button(cx)),
+                            .child(settings_close_button(cx)),
                     )
                     .child(
                         div()
@@ -1748,6 +1748,26 @@ fn quick_close_button(cx: &mut Context<VentoxApp>) -> AnyElement {
         .text_size(px(13.))
         .text_color(theme::text_secondary())
         .on_click(cx.listener(|this, _, _, cx| this.close_quick_connect(cx)))
+        .child("✕")
+        .into_any_element()
+}
+
+fn settings_close_button(cx: &mut Context<VentoxApp>) -> AnyElement {
+    div()
+        .id("settings-close")
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(26.))
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::surface_hover()))
+        .text_size(px(13.))
+        .text_color(theme::text_secondary())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.settings_open = false;
+            cx.notify();
+        }))
         .child("✕")
         .into_any_element()
 }

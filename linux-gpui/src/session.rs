@@ -180,10 +180,8 @@ struct ImageLayout {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScaleMode {
-    /// Fit, but never enlarged past one desktop pixel per device pixel.
+    /// Fit the desktop to the window, up or down, keeping its aspect ratio.
     Auto,
-    /// Fill the window, even if that enlarges a small desktop.
-    Fit,
     /// One desktop pixel per device pixel (sharp, may leave bars).
     Actual,
 }
@@ -233,6 +231,9 @@ pub struct SessionWindow {
     persist: bool,
     pending_password: Option<String>,
     connected_at: Option<Instant>,
+    /// The desktop size this window last asked an RDP server for, so that a
+    /// window resize does not ask again. Reset when the session reconnects.
+    remote_size: Option<(u32, u32)>,
     ever_connected: bool,
     reconnect_pending: bool,
     auto_reconnect_attempted: bool,
@@ -323,6 +324,7 @@ impl SessionWindow {
             persist,
             pending_password,
             connected_at: None,
+            remote_size: None,
             ever_connected: false,
             reconnect_pending: false,
             auto_reconnect_attempted: false,
@@ -526,6 +528,7 @@ impl SessionWindow {
                 self.state = State::Connecting;
                 self.status = Some("Reconnecting…".into());
                 self.facts = Facts::NONE;
+                self.remote_size = None;
                 self.prompt = None;
                 self.focus_password = false;
                 self.last_frame = None;
@@ -601,15 +604,56 @@ impl SessionWindow {
         cx.notify();
     }
 
-    /// Where the desktop is drawn, in window coordinates: the scale (logical
+    /// RDP can change the far end's desktop size; VNC and the rest scale the
+    /// picture locally instead. Ask once for the client display's resolution,
+    /// capped at 1920 on the long edge so a 4K screen does not double the
+    /// stream for a picture that is scaled up anyway. Window resizes do not
+    /// ask again: the display, not the window, is what this follows.
+    fn request_remote_size(&mut self, window: &Window, cx: &App) {
+        if !matches!(self.state, State::Connected) || !self.facts.can_resize {
+            return;
+        }
+        if !matches!(
+            self.connection.protocol,
+            Protocol::RdpFreeRdp | Protocol::RdpIronRdp
+        ) {
+            return;
+        }
+        let Some(display) = window.display(cx) else {
+            return;
+        };
+        let bounds = display.bounds().size;
+        let scale = window.scale_factor();
+        let width = (f32::from(bounds.width) * scale).round() as u32;
+        let height = (f32::from(bounds.height) * scale).round() as u32;
+        let Some(size) = cap_desktop_size((width, height)) else {
+            return;
+        };
+        if self.remote_size == Some(size) {
+            return;
+        }
+        log::info!(
+            "asking for a {}×{} desktop for the client display",
+            size.0,
+            size.1
+        );
+        self.backend.request_desktop_size(size.0, size.1);
+        self.remote_size = Some(size);
+    }
+
+    /// Where the desktop is drawn, in canvas coordinates: the scale (logical
     /// pixels per desktop pixel), its origin, and its size. Painting and
     /// pointer mapping both go through this, so they cannot disagree.
     fn image_layout(&self, window: &Window) -> Option<ImageLayout> {
         let size = window.bounds().size;
+        let titlebar = if window.is_fullscreen() { 0. } else { 38. };
         layout_for(
             self.scale,
             (self.facts.width as f32, self.facts.height as f32),
-            (size.width.into(), size.height.into()),
+            (
+                size.width.into(),
+                (f32::from(size.height) - titlebar).max(1.),
+            ),
             window.scale_factor(),
         )
     }
@@ -793,6 +837,8 @@ impl Drop for SessionWindow {
 
 impl Render for SessionWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let fullscreen = window.is_fullscreen();
+        self.request_remote_size(window, cx);
         // The credentials prompt takes the keyboard as soon as it appears, so
         // typing and then Enter work without touching the mouse: the username
         // when it is empty and the protocol needs one, the password otherwise.
@@ -823,7 +869,7 @@ impl Render for SessionWindow {
             .bg(rgb(0x000000))
             .font_family(theme::FONT_FAMILY)
             .text_color(theme::text())
-            .child(self.titlebar())
+            .children((!fullscreen).then(|| self.titlebar()))
             .child(
                 div()
                     .id("session-canvas")
@@ -893,7 +939,7 @@ impl Render for SessionWindow {
                             (Some(image), Some(layout)) => div()
                                 .absolute()
                                 .left(px(layout.x))
-                                .top(px(layout.y - 38.0))
+                                .top(px(layout.y))
                                 .w(px(layout.width))
                                 .h(px(layout.height))
                                 .child(
@@ -1010,10 +1056,9 @@ impl SessionWindow {
                     .border_color(rgba(0xffffff14))
                     .shadow_lg()
                     .child(toolbar_button("Auto", 0, self.scale == ScaleMode::Auto, cx))
-                    .child(toolbar_button("Fit", 1, self.scale == ScaleMode::Fit, cx))
                     .child(toolbar_button(
                         "1:1",
-                        5,
+                        1,
                         self.scale == ScaleMode::Actual,
                         cx,
                     ))
@@ -1431,10 +1476,6 @@ fn toolbar_button(
                 cx.notify();
             }
             1 => {
-                this.scale = ScaleMode::Fit;
-                cx.notify();
-            }
-            5 => {
                 this.scale = ScaleMode::Actual;
                 cx.notify();
             }
@@ -1482,21 +1523,19 @@ fn centered_note(text: &str) -> AnyElement {
 fn layout_for(
     mode: ScaleMode,
     desktop: (f32, f32),
-    window: (f32, f32),
+    content: (f32, f32),
     scale_factor: f32,
 ) -> Option<ImageLayout> {
-    const TITLEBAR: f32 = 38.0;
     let (desktop_w, desktop_h) = desktop;
     if desktop_w <= 0. || desktop_h <= 0. {
         return None;
     }
-    let content_w = window.0.max(1.0);
-    let content_h = (window.1 - TITLEBAR).max(1.0);
+    let content_w = content.0.max(1.0);
+    let content_h = content.1.max(1.0);
     let fit = (content_w / desktop_w).min(content_h / desktop_h);
     let native = 1.0 / scale_factor.max(0.01);
     let scale = match mode {
-        ScaleMode::Auto => fit.min(native),
-        ScaleMode::Fit => fit,
+        ScaleMode::Auto => fit,
         ScaleMode::Actual => native,
     };
     if scale <= 0.0 {
@@ -1505,10 +1544,27 @@ fn layout_for(
     Some(ImageLayout {
         scale,
         x: (content_w - desktop_w * scale) / 2.0,
-        y: TITLEBAR + (content_h - desktop_h * scale) / 2.0,
+        y: (content_h - desktop_h * scale) / 2.0,
         width: desktop_w * scale,
         height: desktop_h * scale,
     })
+}
+
+/// The RDP desktop size to ask for: the client display's resolution, with its
+/// long edge capped at 1920 so a 4K screen does not double the stream for a
+/// picture Auto scales up anyway. Both edges are made even, which RDP servers
+/// expect, and a zero-sized display asks for nothing.
+fn cap_desktop_size((width, height): (u32, u32)) -> Option<(u32, u32)> {
+    const LONG_EDGE: f32 = 1920.0;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let scale = (LONG_EDGE / width.max(height) as f32).min(1.0);
+    let even = |value: u32| value.max(2) & !1;
+    Some((
+        even((width as f32 * scale).round() as u32),
+        even((height as f32 * scale).round() as u32),
+    ))
 }
 
 /// RFB's wheel button bits, which every backend takes.
@@ -1614,47 +1670,47 @@ mod tests {
     }
 
     #[test]
-    fn auto_stops_at_one_desktop_pixel_per_device_pixel() {
-        let layout = layout_for(ScaleMode::Auto, (1024., 768.), (1580., 932.), 2.).unwrap();
-        assert!(close(layout.scale, 0.5));
-        assert!(close(layout.width, 512.));
-        assert!(close(layout.height, 384.));
-        assert!(close(layout.x, 534.));
-        assert!(close(layout.y, 293.));
-    }
-
-    #[test]
-    fn fit_fills_the_content_box_and_keeps_the_aspect_ratio() {
-        let layout = layout_for(ScaleMode::Fit, (1024., 768.), (1580., 932.), 2.).unwrap();
+    fn auto_fills_the_content_box_and_keeps_the_aspect_ratio() {
+        let layout = layout_for(ScaleMode::Auto, (1024., 768.), (1580., 894.), 2.).unwrap();
         assert!(close(layout.scale, 1.1640625));
         assert!(close(layout.width, 1192.));
         assert!(close(layout.height, 894.));
         assert!(close(layout.x, 194.));
-        assert!(close(layout.y, 38.));
+        assert!(close(layout.y, 0.));
     }
 
     #[test]
     fn actual_is_one_desktop_pixel_per_device_pixel() {
-        let layout = layout_for(ScaleMode::Actual, (1024., 768.), (1580., 932.), 2.).unwrap();
+        let layout = layout_for(ScaleMode::Actual, (1024., 768.), (1580., 894.), 2.).unwrap();
         assert!(close(layout.scale, 0.5));
         assert!(close(layout.width, 512.));
         assert!(close(layout.height, 384.));
         assert!(close(layout.x, 534.));
-        assert!(close(layout.y, 293.));
+        assert!(close(layout.y, 255.));
     }
 
     #[test]
     fn auto_scales_a_large_desktop_down_to_fit() {
-        let layout = layout_for(ScaleMode::Auto, (3840., 2160.), (1580., 932.), 2.).unwrap();
+        let layout = layout_for(ScaleMode::Auto, (3840., 2160.), (1580., 894.), 2.).unwrap();
         assert!(close(layout.scale, 1580. / 3840.));
         assert!(close(layout.width, 1580.));
         assert!(close(layout.x, 0.));
-        assert!(close(layout.y, 40.625));
+        assert!(close(layout.y, 2.625));
+    }
+
+    #[test]
+    fn the_remote_size_keeps_the_display_shape_and_caps_the_long_edge() {
+        assert_eq!(cap_desktop_size((3200, 2000)), Some((1920, 1200)));
+        assert_eq!(cap_desktop_size((2560, 1440)), Some((1920, 1080)));
+        assert_eq!(cap_desktop_size((1920, 1200)), Some((1920, 1200)));
+        assert_eq!(cap_desktop_size((1600, 1000)), Some((1600, 1000)));
+        assert_eq!(cap_desktop_size((1366, 768)), Some((1366, 768)));
+        assert_eq!(cap_desktop_size((0, 1080)), None);
     }
 
     #[test]
     fn a_zero_sized_desktop_has_no_layout() {
-        assert!(layout_for(ScaleMode::Fit, (0., 0.), (1580., 932.), 2.).is_none());
+        assert!(layout_for(ScaleMode::Auto, (0., 0.), (1580., 894.), 2.).is_none());
     }
 
     #[test]
