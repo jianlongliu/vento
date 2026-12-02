@@ -3,778 +3,258 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Vento VNC/RDP Client</title>
-  <link rel="icon" href="icon.png">
-  <meta name="theme-color" content="#100c0c">
-  <meta name="author" content="Patrick Gaskin">
-  <meta name="description" content="Fast, fluid VNC/RDP remote desktop client for Android with intuitive controls and support for multiple backends.">
-  <meta property="og:description" content="Fast, fluid VNC/RDP remote desktop client for Android with intuitive controls and support for multiple backends.">
-  <meta property="og:title" content="Vento VNC/RDP Client">
+  <title>Ventox — native Wayland remote desktop</title>
+  <meta name="theme-color" content="#f4f6fa">
+  <meta name="description" content="Ventox is a native Wayland VNC, RDP and SPICE client for Linux, written in Rust on GPUI.">
+  <meta property="og:title" content="Ventox — native Wayland remote desktop">
+  <meta property="og:description" content="A VNC, RDP and SPICE client for Linux, written in Rust on GPUI.">
   <meta property="og:type" content="website">
-  <link rel="canonical" href="https://pgaskin.net/vento/">
-  <style>
-    @font-face {
-      font-family: "Roboto";
-      src: url("roboto.woff2") format("woff2");
-      font-weight: 400 700;
-      font-style: normal;
-      font-display: swap;
-    }
-    :root {
-      color-scheme: dark;
-      /* material you, dark, from the red-brown source of the app icon (#410e0b) */
-      --bg-deep: #100c0c;
-      --bg: #171212;
-      --surface: #201918;
-      --surface-high: #2b2222;
-      --line: #362c2b;
-      --outline: #6b5b59;
-      --fg: #ece0de;
-      --muted: #b3a3a1;
-      --primary: #f2b8b5;
-      --primary-bright: #ffdad6;
-      --on-primary: #410e0b;
-      /* the pink from the app icon, and a muted tone of it */
-      --accent: #f2b8b5;
-      --accent-dim: #e0b6b3;
-      --sans: "Roboto", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-      --pad: clamp(1.25rem, 5vw, 2.5rem);
-    }
-    * {
-      box-sizing: border-box;
-    }
-    body {
-      margin: 0;
-      background: var(--bg-deep);
-      color: var(--fg);
-      font-family: var(--sans);
-      font-size: 1.0625rem;
-      line-height: 1.6;
-      font-synthesis: none;
-      -webkit-font-smoothing: antialiased;
-    }
-    a {
-      color: var(--primary);
-      text-decoration: none;
-    }
-    a:hover {
-      color: var(--primary-bright);
-      text-decoration: underline;
-    }
-    p a {
-      text-decoration: underline;
-      text-decoration-color: var(--outline);
-      text-underline-offset: .15em;
-    }
-    img {
-      display: block;
-      max-width: 100%;
-      height: auto;
-    }
-    h1, h2, h3 {
-      line-height: 1.15;
-      letter-spacing: -.015em;
-      margin: 0;
-    }
-    .wrap {
-      width: 100%;
-      max-width: 70rem;
-      margin-inline: auto;
-      padding-inline: var(--pad);
-    }
-    .hero {
-      padding-block: clamp(3.5rem, 9vw, 7rem) clamp(1.5rem, 3vw, 2.5rem);
-    }
-    .hero h1 {
-      font-size: clamp(2.25rem, 7vw, 4.75rem);
-      font-weight: 700;
-      white-space: nowrap;
-    }
-    .tagline {
-      margin: 1.25rem 0 0;
-      max-width: 46ch;
-      font-size: clamp(1rem, 2vw, 1.1875rem);
-      color: var(--fg);
-      text-wrap: pretty;
-    }
-    .actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: .75rem;
-      margin-top: 2.125rem;
-    }
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      gap: .5em;
-      padding: .8em 1.5em;
-      border-radius: 999px;
-      border: 1px solid transparent;
-      font-weight: 700;
-      font-size: 1rem;
-      text-decoration: none;
-      transition: background-color .12s ease, border-color .12s ease;
-    }
-    .btn:hover {
-      text-decoration: none;
-    }
-    .btn-primary {
-      background: var(--primary);
-      color: var(--on-primary);
-    }
-    .btn-primary:hover {
-      background: var(--primary-bright);
-      color: var(--on-primary);
-    }
-    .btn-ghost {
-      border-color: var(--outline);
-      color: var(--fg);
-      background: rgba(43, 34, 34, .4);
-    }
-    .btn-ghost:hover {
-      background: var(--surface-high);
-      border-color: var(--muted);
-      color: var(--fg);
-    }
-    .hero-meta {
-      margin-top: 1.5rem;
-      font-size: .875rem;
-      color: var(--muted);
-      display: flex;
-      flex-wrap: wrap;
-      gap: .5rem 1rem;
-    }
-    .hero-meta span {
-      white-space: nowrap;
-    }
-    .platform {
-      margin-top: clamp(2rem, 5vw, 2.75rem);
-      max-width: 36rem;
-      padding: .75rem .75rem .75rem 1rem;
-      border-radius: .625rem;
-      background: var(--surface);
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: .625rem 1rem;
-    }
-    .platform div {
-      flex: 1 1 16rem;
-    }
-    .platform :is(h2, h3) {
-      font-size: .875rem;
-      color: var(--fg);
-    }
-    .platform p {
-      margin: .125rem 0 0;
-      color: var(--muted);
-      font-size: .8125rem;
-      line-height: 1.5;
-    }
-    .platform .btn {
-      flex: none;
-      padding: .45em 1em;
-      font-size: .8125rem;
-    }
-    section {
-      padding-block: clamp(4rem, 9vw, 6.75rem);
-    }
-    .alt {
-      background: var(--bg);
-    }
-    h2 {
-      font-size: clamp(1.5rem, 3.6vw, 2.25rem);
-      font-weight: 700;
-      color: var(--accent);
-    }
-    .lede {
-      margin: 1rem 0 0;
-      max-width: 62ch;
-      color: var(--muted);
-      font-size: clamp(1rem, 2vw, 1.125rem);
-      text-wrap: pretty;
-    }
-    .feature-group {
-      margin-top: clamp(2.75rem, 6vw, 4rem);
-    }
-    h2+.feature-group {
-      margin-top: 3.25rem;
-    }
-    .feature-group>h3 {
-      margin-inline: -.75rem;
-      padding: .375rem .75rem;
-      border-radius: .5rem;
-      background: var(--surface);
-      font-size: .8125rem;
-      font-weight: 700;
-      letter-spacing: .08em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-    .features {
-      margin-top: 1.75rem;
-      display: grid;
-      gap: clamp(2rem, 4.5vw, 3.25rem) clamp(1.75rem, 5vw, 3.75rem);
-      grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-    }
-    .feature h3 {
-      font-size: 1.0625rem;
-      font-weight: 700;
-      margin-bottom: .625rem;
-      color: var(--accent-dim);
-    }
-    .feature p {
-      margin: 0;
-      color: var(--muted);
-      font-size: .9375rem;
-      line-height: 1.55;
-    }
-    .backends {
-      margin-top: 2.75rem;
-      display: grid;
-      gap: clamp(.875rem, 2vw, 1.25rem);
-      grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
-    }
-    .backend {
-      padding: 1rem 1.25rem 1.125rem;
-      border-radius: .625rem;
-      background: var(--surface);
-    }
-    .backend h3 {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: .75rem;
-      font-size: 1.0625rem;
-      font-weight: 700;
-      color: var(--accent-dim);
-    }
-    .backend .tag {
-      flex: none;
-      font-size: .6875rem;
-      font-weight: 700;
-      letter-spacing: .08em;
-      color: var(--muted);
-    }
-    .backend p {
-      margin: .625rem 0 0;
-      color: var(--muted);
-      font-size: .9375rem;
-      line-height: 1.55;
-    }
-    .platform.addon {
-      max-width: 48rem;
-      padding: 1rem 1rem 1rem 1.25rem;
-    }
-    .backends+.addon {
-      margin-top: clamp(2.75rem, 6vw, 3.5rem);
-    }
-    .addon+.addon {
-      margin-top: 1rem;
-    }
-    .addon h3 {
-      font-size: 1.0625rem;
-      font-weight: 700;
-    }
-    .addon p {
-      margin-top: .25rem;
-      font-size: .9375rem;
-      line-height: 1.55;
-    }
-    .addon .btn {
-      font-size: .9375rem;
-    }
-    .shots {
-      margin-top: 2.625rem;
-      display: grid;
-      gap: clamp(1rem, 2.5vw, 1.75rem) clamp(0.875rem, 2vw, 1.375rem);
-      grid-template-columns: repeat(3, 1fr);
-    }
-    @media (max-width: 53.75rem) {
-      .shots {
-        grid-template-columns: repeat(2, 1fr);
-      }
-    }
-    .feature-group>.shots {
-      margin-top: 1.75rem;
-    }
-    /* flex-grow and flex-basis are proportional to the aspect ratio, so shots in the same row have the same height */
-    .shots.desktop {
-      display: flex;
-      flex-wrap: wrap;
-    }
-    .shots.desktop .shot {
-      flex: 1.6 1 25.6rem;
-    }
-    .shots.desktop .shot.tall {
-      flex: .7925 1 12.68rem;
-      max-width: 24rem;
-    }
-    .shot {
-      margin: 0;
-      min-width: 0;
-    }
-    .shot img {
-      width: 100%;
-      border: 1px solid var(--line);
-      border-radius: .75rem;
-      background: #000;
-    }
-    .shot figcaption {
-      margin-top: .625rem;
-      font-size: .8125rem;
-      line-height: 1.4;
-      color: var(--muted);
-    }
-    .changelog {
-      margin-top: 2.25rem;
-    }
-    summary {
-      display: flex;
-      align-items: center;
-      gap: .75rem;
-      cursor: pointer;
-      list-style: none;
-      user-select: none;
-    }
-    summary::-webkit-details-marker {
-      display: none;
-    }
-    .release summary {
-      padding-block: .625rem;
-      font-weight: 700;
-    }
-    .release summary::before {
-      content: "";
-      width: .4375rem;
-      height: .4375rem;
-      border-right: 2px solid var(--outline);
-      border-bottom: 2px solid var(--outline);
-      transform: translateX(1px) rotate(-45deg);
-      transition: transform .15s ease;
-    }
-    .release[open] summary::before {
-      transform: translateY(-2px) rotate(45deg);
-    }
-    .release ul {
-      margin: 0;
-      padding: 0 0 1.125rem 1.1875rem;
-      color: var(--muted);
-      font-size: .9375rem;
-      line-height: 1.55;
-    }
-    .release li {
-      margin-bottom: .25rem;
-    }
-    .release h4 {
-      margin: 0 0 .375rem;
-      font-size: .8125rem;
-      font-weight: 500;
-      color: var(--muted);
-    }
-    .more[open]>summary {
-      display: none;
-    }
-    .more>summary {
-      width: fit-content;
-      margin-top: 1rem;
-      color: var(--primary);
-      font-size: .9375rem;
-    }
-    .more>summary:hover {
-      color: var(--primary-bright);
-      text-decoration: underline;
-    }
-    footer {
-      padding-block: 2.75rem 3.5rem;
-      color: var(--muted);
-      font-size: .875rem;
-    }
-    footer .wrap {
-      display: flex;
-      flex-wrap: wrap;
-      gap: .875rem 1.75rem;
-      align-items: center;
-    }
-    footer nav {
-      margin-left: auto;
-      display: flex;
-      flex-wrap: wrap;
-      gap: .5rem 1.375rem;
-    }
-    footer nav a {
-      color: var(--muted);
-    }
-    footer nav a:hover {
-      color: var(--fg);
-    }
-    @media (max-width: 43.75rem) {
-      footer .wrap {
-        flex-direction: column;
-        justify-content: center;
-        text-align: center;
-        gap: .75rem;
-      }
-      footer nav {
-        margin-left: 0;
-        justify-content: center;
-        gap: .5rem 1rem;
-      }
-    }
-  </style>
+  <link rel="canonical" href="https://jianlongliu.github.io/vento/">
+  <link rel="alternate" hreflang="zh-CN" href="zh.html">
+  <link rel="icon" href="icon.png">
+    <link rel="stylesheet" href="style.css">
+
 </head>
 <body>
-  <main>
-    <div class="hero">
-      <div class="wrap">
-        <h1>Vento</h1>
-        <p class="tagline">
-          Fast, fluid VNC/RDP remote desktop client for Android, with
-          touchpad-style controls and multiple client backends.
-        </p>
-        <div class="actions">
-          <a class="btn btn-primary" href="https://github.com/pgaskin/vento/releases/latest/download/Vento.apk">Download</a>
-          <a class="btn btn-ghost" href="https://github.com/pgaskin/vento">Source code</a>
-        </div>
-        <p class="hero-meta">
-          <!-- VERSION -->
-          <span>Android 12+</span>
-          <span>arm64 and x86_64</span>
-          <span>GPL-3.0</span>
-        </p>
-        <div class="platform">
-          <div>
-            <h2>Desktop app</h2>
-            <p>
-              Vento is also available for Linux (currently x86_64 only) with
-              native Wayland/X11 support.
-            </p>
-          </div>
-          <a class="btn btn-ghost" href="https://github.com/pgaskin/vento/releases/latest/download/vento-x86_64-linux-gnu.tar.gz">Download</a>
-        </div>
-      </div>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="#top">
+        <img src="icon.png" alt="" width="26" height="26">
+        <span>Ventox</span>
+      </a>
+      <nav class="site-nav" aria-label="Site">
+        <a href="#features">Features</a>
+        <a href="#backends">Backends</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/jianlongliu/vento">Source</a>
+        <a class="lang" href="zh.html" lang="zh-CN">中文</a>
+      </nav>
     </div>
-    <section id="features">
+  </header>
+
+  <main id="top">
+    <section class="hero">
       <div class="wrap">
-        <h2>Features</h2>
-        <div class="feature-group">
-          <div class="features">
-            <div class="feature">
-              <h3>Multiple backends</h3>
-              <p>
-                Multiple client implementations for VNC, RDP and SPICE are
-                included and can be set per-connection.
-              </p>
+        <div>
+          <h1>Remote desktops, native to Wayland.</h1>
+          <p class="lede">
+            Ventox is a VNC, RDP and SPICE client for Linux, written in Rust on
+            GPUI. It keeps the connection manager and the session in a native
+            window, and leaves the browser out of it.
+          </p>
+          <div class="actions">
+            <a class="button primary" href="https://github.com/jianlongliu/vento/releases/latest">Download for Arch Linux</a>
+            <a class="button secondary" href="https://github.com/jianlongliu/vento">Browse the source</a>
+          </div>
+          <ul class="meta" aria-label="Technology">
+            <li>Rust</li>
+            <li>GPUI</li>
+            <li>Wayland</li>
+            <li>GPL-3.0-or-later</li>
+          </ul>
+        </div>
+        <figure class="hero-app" aria-label="Illustration of the Ventox connection manager">
+          <div class="app-window" aria-hidden="true">
+            <div class="app-titlebar">
+              <div class="app-brand">
+                <img src="icon.png" alt="" width="18" height="18">
+                <span>Ventox</span>
+              </div>
+              <div class="app-controls"><i></i><i></i><i></i></div>
             </div>
-            <div class="feature">
-              <h3>Hardware acceleration</h3>
-              <p>
-                Video is decoded using the GPU where supported (H.264 with
-                FreeRDP and TigerVNC, H.264/H.265/VP8/VP9/AV1 with RustDesk).
-              </p>
-            </div>
-            <div class="feature">
-              <h3>Stablity</h3>
-              <p>
-                I use this myself daily, and put a lot of work into ensuring
-                it's stable, efficient, and robust. I've also contributed to
-                other projects in this area.
-              </p>
-            </div>
-            <div class="feature">
-              <h3>Clipboard</h3>
-              <p>
-                Copied text is sent to and from the remote machine. Each direction
-                can be turned off separately.
-              </p>
-            </div>
-            <div class="feature">
-              <h3>Audio</h3>
-              <p>Supports playing audio from the server where supported.</p>
-            </div>
-            <div class="feature">
-              <h3>Open source</h3>
-              <p>
-                GPL-3.0, no ads, no tracking, and reproducible builds. The
-                <a href="https://github.com/pgaskin/vento/tree/master/control">control
-                library</a> is MIT so it can be used in other apps.
-              </p>
+            <div class="app-body">
+              <aside class="app-sidebar">
+                <div class="app-search">Search connections</div>
+                <div class="app-label">Connections</div>
+                <div class="app-row">
+                  <span class="proto vnc">TV</span>
+                  <span class="app-row-text"><b>Studio Mac</b><small>192.0.2.10:5900</small></span>
+                  <svg class="app-pin" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h8v11l-4-2.8-4 2.8z" fill="currentColor"/></svg>
+                </div>
+                <div class="app-row muted">
+                  <span class="proto rdp">FD</span>
+                  <span class="app-row-text"><b>Build box</b><small>192.0.2.20:3389</small></span>
+                </div>
+                <div class="app-row muted">
+                  <span class="proto spice">SP</span>
+                  <span class="app-row-text"><b>Home server</b><small>192.0.2.30:5930</small></span>
+                </div>
+                <div class="app-foot">Settings</div>
+              </aside>
+              <div class="app-main">
+                <div class="app-main-head">
+                  <div>
+                    <h3>Connections</h3>
+                    <p>4 saved connections</p>
+                  </div>
+                  <div class="app-actions">
+                    <span class="ghost">Quick connect</span>
+                    <span class="primary">New connection</span>
+                  </div>
+                </div>
+                <div class="app-cards">
+                  <div class="app-card">
+                    <div class="app-preview vnc">
+                      <span class="app-badge">TigerVNC</span>
+                      <svg class="app-pin" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h8v11l-4-2.8-4 2.8z" fill="currentColor"/></svg>
+                    </div>
+                    <div class="app-card-meta">
+                      <b>Studio Mac</b>
+                      <span>192.0.2.10:5900</span>
+                    </div>
+                  </div>
+                  <div class="app-card">
+                    <div class="app-preview rdp">
+                      <span class="app-badge">FreeRDP</span>
+                    </div>
+                    <div class="app-card-meta">
+                      <b>Build box</b>
+                      <span>192.0.2.20:3389</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
+          <figcaption><span>Connection manager</span><span>illustrative preview</span></figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>One window, six backends.</h2>
+          <p>
+            Ventox keeps the connection manager and the session in the same
+            native app. Pick a protocol per connection; the backend handles the
+            wire and the client handles the desktop.
+          </p>
         </div>
-        <div class="feature-group">
-          <h3>Android</h3>
-          <div class="features">
-            <div class="feature">
-              <h3>Touchpad-style controls</h3>
-              <p>
-                Tap to click, two or three fingers to right or middle click,
-                double-tap then drag to drag, two fingers to scroll, and pinch to
-                zoom. You can also fling the cursor.
-              </p>
-            </div>
-            <div class="feature">
-              <h3>Accuracy assists</h3>
-              <p>
-                Improved precision for slow motion, axis locking, adaptive
-                acceleration, and hovering.
-              </p>
-            </div>
-            <div class="feature">
-              <h3>Keyboard and mouse</h3>
-              <p>
-                Physical keyboards and mice are supported, with proper modifier
-                and layout handling. The extension keyboard provides keys missing
-                on soft keyboards.
-              </p>
-            </div>
-            <div class="feature">
-              <h3>IME fixes</h3>
-              <p>
-                Workarounds for composition and newline bugs in various Android
-                IMEs.
-              </p>
-            </div>
-            <div class="feature">
-              <h3>Multi-window</h3>
-              <p>
-                Sessions can be opened in multiple windows, side by side with each
-                other or another app.
-              </p>
-            </div>
-            <div class="feature">
-              <h3>Material Design 3</h3>
-              <p>
-                Follows the system colors and the light/dark theme.
-              </p>
-            </div>
-            <div class="feature">
-              <h3>Saved credentials</h3>
-              <p>
-                Saved passwords are encrypted with AES-256-GCM by a
-                hardware-backed keystore. Server fingerprints are also stored and
-                verified.
-              </p>
-            </div>
-            <div class="feature">
-              <h3>Import and export</h3>
-              <p>
-                Connections and settings can be exported and imported, with or
-                without saved passwords.
-              </p>
-            </div>
-            <div class="feature">
-              <h3>Playground</h3>
-              <p>
-                A fake desktop for testing input and adjusting the control
-                settings without a server.
-              </p>
-            </div>
-          </div>
-        </div>
-        <div class="feature-group">
-          <h3>Linux</h3>
-          <div class="features">
-            <div class="feature">
-              <h3>Native app</h3>
-              <p>No Java, Electron, or anything like that. GPU-rendered, low-latency, and resource-efficient.</p>
-            </div>
-            <div class="feature">
-              <h3>X11/Wayland</h3>
-              <p>First-class display protocol support with input grabbing, clipboard, window management, etc.</p>
-            </div>
-            <div class="feature">
-              <h3>Automatic input grabbing</h3>
-              <p>Keyboard shortcuts and relative pointer motion just work.</p>
-            </div>
-            <div class="feature">
-              <h3>Multi-monitor pop-out</h3>
-              <p>Where supported by the protocol and server.</p>
-            </div>
-            <div class="feature">
-              <h3>Unobtrusive toolbar</h3>
-              <p>Does not take up desktop space, and is completely hidden (but still accessible) in fullscreen</p>
-            </div>
-            <div class="feature">
-              <h3>Self-contained builds</h3>
-              <p>Only requires glibc.</p>
-            </div>
-            <div class="feature">
-              <h3>Pinned connections</h3>
-              <p>Pin a saved connection from its right-click menu. Pinned connections sort to the top and show a bookmark badge on their card.</p>
-            </div>
-            <div class="feature">
-              <h3>Connection backup</h3>
-              <p>Saved connections can be exported and imported as versioned JSON through the system file picker. Passwords are never included. Import merges by protocol, host, and port, skips duplicates, and keeps the pinned flag.</p>
-            </div>
+        <div class="feature-layout">
+          <article class="feature-lead">
+            <h3>Connection manager</h3>
+            <p>
+              Saved hosts live in a sidebar with search, Quick Connect and a
+              context menu. The everyday actions stay close to the list, not in
+              a settings maze.
+            </p>
+            <ul class="check-list">
+              <li>Pin the hosts you use; pinned entries sort first and keep a bookmark badge.</li>
+              <li>Import or export connections as JSON through the system file picker.</li>
+              <li>Auto, System, Latte and Mocha themes; Auto follows your wallpaper palette.</li>
+            </ul>
+          </article>
+          <div class="feature-list">
+            <article class="feature-item">
+              <h3>Native Wayland</h3>
+              <p>Native surfaces, client-side window chrome and input handling that stays inside the compositor's rules.</p>
+            </article>
+            <article class="feature-item">
+              <h3>Six backend implementations</h3>
+              <p>TigerVNC, LibVNC and a pure-Rust VNC client; FreeRDP and IronRDP for RDP; SPICE for virtual machines.</p>
+            </article>
+            <article class="feature-item">
+              <h3>Keyboard and clipboard</h3>
+              <p>Clipboard and keyboard-grab options are per connection, and the session toolbar hides itself when it is not needed.</p>
+            </article>
+            <article class="feature-item">
+              <h3>H.264 where supported</h3>
+              <p>TigerVNC and FreeRDP can use hardware-accelerated H.264 when the server offers it.</p>
+            </article>
+            <article class="feature-item">
+              <h3>Backups without secrets</h3>
+              <p>Connection exports use the same versioned JSON as the library. Passwords stay in the separate encrypted store and are never exported.</p>
+            </article>
           </div>
         </div>
       </div>
     </section>
-    <section class="alt" id="backends">
+
+    <section class="section" id="backends">
       <div class="wrap">
-        <h2>Backends</h2>
-        <p class="lede">
-          Each connection can use a different client implementation.
-        </p>
-        <div class="backends">
-          <div class="backend">
-            <h3>LibVNC<span class="tag">VNC</span></h3>
-            <p>
-              Usually the best option for typical usage. Has the lowest
-              bandwidth usage for small incremental updates, and is the most CPU
-              efficient.
-            </p>
+        <div class="section-head">
+          <h2>Every connection picks its own wire.</h2>
+          <p>
+            The protocol is a property of the connection, not the app. Choose a
+            backend for the server in front of you.
+          </p>
+        </div>
+        <div class="backend-table">
+          <div class="backend-row">
+            <div class="backend-family">VNC</div>
+            <p><strong>TigerVNC</strong> for the fastest path and H.264 where the server supports it. <strong>LibVNC</strong> for low bandwidth and low CPU. <strong>Rust VNC</strong> for a built-in client with no C dependencies.</p>
           </div>
-          <div class="backend">
-            <h3>TigerVNC<span class="tag">VNC</span></h3>
-            <p>
-              Fastest implementation, dropping the fewest frames, but using 2-5x
-              the CPU usage. This is the only VNC backend which supports H.264
-              encoding, which is the most bandwidth-efficient for large screen
-              updates, where supported by the server. It also supports QEMU
-              audio.
-            </p>
+          <div class="backend-row">
+            <div class="backend-family">RDP</div>
+            <p><strong>FreeRDP</strong> for the most robust path, console sessions, H.264 and audio. <strong>IronRDP</strong> for a pure-Rust client with a lighter CPU footprint.</p>
           </div>
-          <div class="backend">
-            <h3>Rust<span class="tag">VNC</span></h3>
-            <p>
-              Rust RFB implementation. Does not support Tight encoding, and
-              typically uses more bandwidth and performs worse on slow networks.
-              Allows remote pointer position updates, where supported by the
-              server.
-            </p>
+          <div class="backend-row">
+            <div class="backend-family">SPICE</div>
+            <p><strong>SPICE</strong> for QEMU, libvirt and Proxmox virtual machines, with clipboard and resize support when the guest agent is running.</p>
           </div>
-          <div class="backend">
-            <h3>FreeRDP<span class="tag">RDP</span></h3>
-            <p>
-              The most robust RDP implementation. Supports EGFX with
-              hardware-accelerated H.264 video, and supports audio. This is the
-              best one to use with a Windows RDP server.
-            </p>
-          </div>
-          <div class="backend">
-            <h3>IronRDP<span class="tag">RDP</span></h3>
-            <p>
-              Rust RDP implementation. Uses less CPU than FreeRDP, but drops
-              more frames and does not properly support EGFX.
-            </p>
-          </div>
-          <div class="backend">
-            <h3>SPICE<span class="tag">SPICE</span></h3>
-            <p>
-              Usually used for QEMU/libvirt/Proxmox virtual machines. Supports
-              clipboard and screen resizing if the guest agent is running.
-            </p>
-          </div>
-          <div class="backend">
-            <h3>RealVNC<span class="tag">VNC</span></h3>
-            <p>
-              RealVNC's proprietary client implementation. This is the only one
-              which supports UDP, ZRLE2, and RealVNC's proprietary
-              authentication/encryption. It performs significantly better than
-              the others when connecting to a RealVNC server.
-            </p>
-          </div>
-          <div class="backend">
-            <h3>RustDesk<span class="tag">RUSTDESK</span></h3>
-            <p>
-              RustDesk backend supporting direct or rendezvous connections. Uses
-              hardware-accelerated video codecs
-            </p>
+          <div class="backend-row">
+            <div class="backend-family">RustDesk</div>
+            <p>A saved-connection type only; the backend is not wired up in this fork.</p>
           </div>
         </div>
-        <div class="platform addon">
-          <div>
-            <h3>RealVNC plugin</h3>
-            <p>
-              The RealVNC backend is a separate APK since RealVNC's client library
-              is proprietary and can't be redistributed. The standalone plugin
-              does not contain the client library either, and you will need to
-              provide a RealVNC APK (e.g., from APKMirror) to use it.
-            </p>
-          </div>
-          <a class="btn btn-ghost" href="https://github.com/pgaskin/vento/releases/latest/download/vento-rvnc.apk">Download</a>
-        </div>
-        <div class="platform addon">
-          <div>
-            <h3>RustDesk plugin</h3>
-            <p>
-              The RustDesk backend is also available as separate APK.
-            </p>
-          </div>
-          <a class="btn btn-ghost" href="https://github.com/pgaskin/vento/releases/latest/download/vento-rustdesk.apk">Download</a>
-        </div>
+        <p class="note">Backend availability is checked at runtime; the client reports the versions it can load.</p>
       </div>
     </section>
-    <section id="screenshots">
+
+    <section class="section" id="install">
       <div class="wrap">
-        <h2>Screenshots</h2>
-        <div class="feature-group">
-          <h3>Android</h3>
-          <div class="shots">
-            <figure class="shot">
-              <img src="shot-1.jpg" alt="The connection list, with a card for each saved connection showing a preview of its desktop" loading="lazy" width="540" height="1200">
-              <figcaption>Connection list.</figcaption>
-            </figure>
-            <figure class="shot">
-              <img src="shot-4.jpg" alt="The connection info panel open over a session, showing the backend, desktop size, options, and stats" loading="lazy" width="540" height="1200">
-              <figcaption>Connection info panel.</figcaption>
-            </figure>
-            <figure class="shot">
-              <img src="shot-3.jpg" alt="The protocol picker in the connection editor, listing each backend with its description" loading="lazy" width="540" height="1200">
-              <figcaption>Backend selection.</figcaption>
-            </figure>
-            <figure class="shot">
-              <img src="shot-5.jpg" alt="The settings screen with the session, backend, and app groups" loading="lazy" width="540" height="1200">
-              <figcaption>Settings.</figcaption>
-            </figure>
-            <figure class="shot">
-              <img src="shot-2.jpg" alt="A connected session with the touch keyboard and the extension keyboard row" loading="lazy" width="540" height="1200">
-              <figcaption>Session with the keyboard.</figcaption>
-            </figure>
-            <figure class="shot">
-              <img src="shot-9.jpg" alt="The playground, a fake desktop used for testing the controls" loading="lazy" width="540" height="1200">
-              <figcaption>Input test view.</figcaption>
-            </figure>
-          </div>
+        <div class="section-head">
+          <h2>Install the package, or build the client.</h2>
+          <p>Arch Linux packages are published on the releases page. The source build uses the GPUI client and the upstream Vento backends.</p>
         </div>
-        <div class="feature-group">
-          <h3>Linux</h3>
-          <div class="shots desktop">
-            <figure class="shot tall">
-              <img src="linux-shot-1.jpg" alt="The connection dialog with the backend list open, and the RDP options and settings below it" loading="lazy" width="634" height="800">
-              <figcaption>Connection dialog.</figcaption>
-            </figure>
-            <figure class="shot">
-              <img src="linux-shot-2.jpg" alt="A two-monitor session in one window, with the toolbar and the connection info panel showing the options and stats" loading="lazy" width="1280" height="800">
-              <figcaption>Connection info panel.</figcaption>
-            </figure>
-            <figure class="shot">
-              <img src="linux-shot-3.jpg" alt="The same session popped out into a window for each monitor" loading="lazy" width="1280" height="800">
-              <figcaption>Multi-monitor pop-out.</figcaption>
-            </figure>
+        <div class="install-grid">
+          <div class="install-col">
+            <h3>Arch Linux</h3>
+            <p>Download the package and its checksums from the latest release.</p>
+            <pre><code>sha256sum -c SHA256SUMS
+pkexec pacman -U ventox-&lt;version&gt;-1-x86_64.pkg.tar.zst</code></pre>
+            <p><a href="https://github.com/jianlongliu/vento/releases/latest">Open the latest release</a></p>
+          </div>
+          <div class="install-col">
+            <h3>From source</h3>
+            <p>The build requirements and the backend setup live in the repository README.</p>
+            <pre><code>git clone https://github.com/jianlongliu/vento
+cd vento
+./linux-gpui/scripts/setup-backends.sh release
+cd linux-gpui
+cargo build --release --locked</code></pre>
+            <p><a href="https://github.com/jianlongliu/vento#build-from-source--从源码构建">Read the build notes</a></p>
           </div>
         </div>
       </div>
     </section>
-    <section class="alt" id="changelog">
+
+    <section class="section" id="limits">
       <div class="wrap">
-        <h2>What's new</h2>
-        <div class="changelog">
-          <!-- CHANGELOG -->
+        <div class="section-head">
+          <h2>What this client does not do.</h2>
+          <p>Ventox is deliberately narrow: a Wayland-first Linux client for people who want a native session window.</p>
         </div>
+        <ul class="limits-list">
+          <li><strong>Wayland only.</strong> X11 is not a target of the GPUI client.</li>
+          <li><strong>CPU frame upload.</strong> Remote frames are uploaded as CPU images; there is no DMA-BUF/GPU path yet.</li>
+          <li><strong>Partial keyboard grab.</strong> The GPUI Wayland layer does not implement full shortcut inhibition, so compositor shortcuts still fire.</li>
+          <li><strong>Android is not part of this fork.</strong> The Android sources are upstream; this fork releases the Linux client.</li>
+          <li><strong>RustDesk is not wired up.</strong> The connection type is kept for later.</li>
+        </ul>
       </div>
     </section>
   </main>
+
   <footer>
     <div class="wrap">
-      <span>&copy; 2026 Patrick Gaskin</span>
-      <nav>
-        <a href="https://github.com/pgaskin/vento">Source</a>
-        <a href="https://github.com/pgaskin/vento/releases">Releases</a>
-        <a href="https://github.com/pgaskin/vento/issues">Issues</a>
-        <a href="https://pgaskin.net">pgaskin.net</a>
+      <span>Ventox is a fork of Vento. GPL-3.0-or-later.</span>
+      <nav aria-label="Project links">
+        <a href="https://github.com/jianlongliu/vento">Source</a>
+        <a href="https://github.com/jianlongliu/vento/releases">Releases</a>
+        <a href="https://github.com/pgaskin/vento">Upstream</a>
+        <a href="https://github.com/jianlongliu/vento/blob/master/LICENSE">License</a>
       </nav>
     </div>
   </footer>
