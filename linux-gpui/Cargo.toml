@@ -2,7 +2,7 @@
 
 [package]
 name = "ventox"
-version = "2026.11.24-rc.3"
+version = "2026.12.2-rc.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
@@ -28,6 +28,7 @@ ring = "0.17"
 base64 = "0.22"
 remotedesktop-api = { path = "../backends/api" }
 remotedesktop-runtime = { path = "../backends/runtime" }
+remotedesktop-platform-linux = { path = "../backends/platform/linux" }
 remotedesktop-rfb = { path = "../backends/modules/rfb" }
 remotedesktop-libvnc = { path = "../backends/modules/libvnc" }
 remotedesktop-tigervnc = { path = "../backends/modules/tigervnc" }

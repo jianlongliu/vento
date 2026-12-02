@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Fetch the prebuilt C backend libraries from the upstream Vento release and
 # install them beside the binary, where the rpath ($ORIGIN/lib) finds them.
+# FreeRDP is not copied: linux-gpui/build.rs builds it from backends/ with the
+# fork's console-session and H.264 changes.
 #
 #   ./scripts/fetch-backends.sh [debug|release]
 #
@@ -22,7 +24,6 @@ tar xzf "$tmp/vento.tar.gz" -C "$tmp"
 mkdir -p "$dest"
 cp "$tmp/vento/lib/libvento_libvnc.so" \
    "$tmp/vento/lib/libvento_tigervnc.so" \
-   "$tmp/vento/lib/libvento_freerdp.so" \
    "$dest/"
 
 echo "backend libraries installed in $dest"

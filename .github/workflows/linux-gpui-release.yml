@@ -29,7 +29,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm
           pacman -S --noconfirm --needed \
-            base-devel rust cargo clang pkgconf git pacman-contrib zstd \
+            base-devel rust cargo clang pkgconf git pacman-contrib zstd meson ninja nasm \
             wayland libxkbcommon libxkbcommon-x11 freetype2 fontconfig vulkan-icd-loader \
             zlib hicolor-icon-theme desktop-file-utils
 

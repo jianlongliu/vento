@@ -60,6 +60,7 @@ pub fn print_help() {
     println!("  ventox                                connection manager");
     println!("  ventox --connect ADDRESS              connect directly (default TigerVNC)");
     println!("  ventox --backend NAME --connect ADDR  choose a backend");
+    println!("  ventox --admin --connect ADDR         RDP console session (FreeRDP)");
     println!("  ventox --list-backends                backend versions");
     println!("  ventox --versions                     version summary");
     println!();

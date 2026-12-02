@@ -4,12 +4,14 @@ on:
   push:
     paths:
       - 'linux-gpui/**'
+      - 'backends/**'
       - 'packaging/**'
       - 'patches/**'
       - '.github/workflows/linux-gpui-ci.yml'
   pull_request:
     paths:
       - 'linux-gpui/**'
+      - 'backends/**'
       - 'packaging/**'
       - 'patches/**'
       - '.github/workflows/linux-gpui-ci.yml'
@@ -30,7 +32,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm
           pacman -S --noconfirm --needed \
-            base-devel rust cargo clang pkgconf git \
+            base-devel rust cargo clang pkgconf git meson ninja nasm \
             wayland libxkbcommon libxkbcommon-x11 freetype2 fontconfig vulkan-icd-loader
 
       - uses: actions/checkout@v4
@@ -38,10 +40,13 @@ jobs:
       - name: Submodules and patches
         run: |
           git config --global --add safe.directory "$PWD"
-          git submodule update --init --depth 1 third_party/ironrdp third_party/ryll
-          git config --global --add safe.directory "$PWD/third_party/ironrdp"
-          git config --global --add safe.directory "$PWD/third_party/ryll"
-          ./patch.sh -n ironrdp ryll
+          git submodule update --init --depth 1 \
+            third_party/ironrdp third_party/ryll third_party/freerdp \
+            third_party/ffmpeg third_party/dav1d third_party/libva third_party/openssl
+          for sub in ironrdp ryll freerdp; do
+            git config --global --add safe.directory "$PWD/third_party/$sub"
+          done
+          ./patch.sh -n ironrdp ryll freerdp
 
       - name: Test
         working-directory: linux-gpui

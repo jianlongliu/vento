@@ -108,6 +108,7 @@ fn create(c: &Connect) -> Result<std::sync::Arc<dyn Backend>, String> {
         nla: nla.as_ptr(),
         legacy_tls: o.bool("LegacyTls"),
         compression: o.bool("Compression"),
+        admin: o.bool("Admin"),
         graphics: graphics.as_ptr(),
         experience: experience.as_ptr(),
         sound: sound.as_ptr(),

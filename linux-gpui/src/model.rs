@@ -161,6 +161,8 @@ pub struct Connection {
     pub receive_clipboard: bool,
     pub grab_keyboard: bool,
     pub save_password: bool,
+    /// FreeRDP only: connect to the console session (`/admin`).
+    pub admin: bool,
 }
 
 impl Connection {
@@ -183,6 +185,7 @@ pub fn sample_connections() -> Vec<Connection> {
             receive_clipboard: true,
             grab_keyboard: true,
             save_password: true,
+            admin: false,
         },
         Connection {
             name: "Mac mini".into(),
@@ -196,6 +199,7 @@ pub fn sample_connections() -> Vec<Connection> {
             receive_clipboard: true,
             grab_keyboard: true,
             save_password: true,
+            admin: false,
         },
         Connection {
             name: "Windows Workstation".into(),
@@ -209,6 +213,7 @@ pub fn sample_connections() -> Vec<Connection> {
             receive_clipboard: true,
             grab_keyboard: true,
             save_password: true,
+            admin: false,
         },
         Connection {
             name: "Proxmox — Build VM".into(),
@@ -222,6 +227,7 @@ pub fn sample_connections() -> Vec<Connection> {
             receive_clipboard: true,
             grab_keyboard: true,
             save_password: true,
+            admin: false,
         },
     ]
 }

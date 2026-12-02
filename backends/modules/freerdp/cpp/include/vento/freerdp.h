@@ -60,6 +60,10 @@ typedef struct vento_freerdp_config {
        none, and the session then doesn't ask the server for sound regardless
        of `sound`. */
     const vento_audio *audio;
+    /* Connect to the console session, as `mstsc /admin` does. Appended after
+       `audio` so the layout of every field before it is unchanged for a
+       library built from an older header. */
+    bool admin;
 } vento_freerdp_config;
 
 /* "FreeRDP x.y.z". Also a check that the library loads and links. */

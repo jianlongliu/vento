@@ -34,6 +34,8 @@ struct StoredConnection {
     grab_keyboard: bool,
     #[serde(default = "yes")]
     save_password: bool,
+    #[serde(default)]
+    admin: bool,
 }
 
 fn yes() -> bool {
@@ -52,6 +54,7 @@ impl From<&Connection> for StoredConnection {
             receive_clipboard: c.receive_clipboard,
             grab_keyboard: c.grab_keyboard,
             save_password: c.save_password,
+            admin: c.admin,
         }
     }
 }
@@ -70,6 +73,7 @@ impl From<StoredConnection> for Connection {
             receive_clipboard: c.receive_clipboard,
             grab_keyboard: c.grab_keyboard,
             save_password: c.save_password,
+            admin: c.admin,
         }
     }
 }
@@ -163,6 +167,7 @@ mod tests {
             receive_clipboard: true,
             grab_keyboard: true,
             save_password: true,
+            admin: false,
         }
     }
 
@@ -196,6 +201,19 @@ mod tests {
         let decoded = decode(data).unwrap();
         assert_eq!(decoded.len(), 1);
         assert_eq!(decoded[0].protocol, Protocol::VncRust);
+    }
+
+    #[test]
+    fn admin_survives_and_an_old_record_defaults_to_off() {
+        let mut connection = connection(Protocol::RdpFreeRdp);
+        connection.admin = true;
+        let decoded = decode(&encode(&[connection]).unwrap()).unwrap();
+        assert!(decoded[0].admin);
+
+        let old = br#"{"version":1,"connections":[
+            {"name":"Old","host":"example.test","port":3389,"protocol":"rdp","username":"user"}
+        ]}"#;
+        assert!(!decode(old).unwrap()[0].admin);
     }
 
     #[test]

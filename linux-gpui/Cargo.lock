@@ -5746,6 +5746,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "remotedesktop-platform-linux"
+version = "0.0.1"
+dependencies = [
+ "cc",
+ "log",
+ "remotedesktop-runtime",
+]
+
+[[package]]
 name = "remotedesktop-rfb"
 version = "0.0.1"
 dependencies = [
@@ -7711,7 +7720,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "ventox"
-version = "2026.11.24-rc.3"
+version = "2026.12.2-rc.1"
 dependencies = [
  "base64 0.22.1",
  "env_logger",
@@ -7722,6 +7731,7 @@ dependencies = [
  "remotedesktop-freerdp",
  "remotedesktop-ironrdp",
  "remotedesktop-libvnc",
+ "remotedesktop-platform-linux",
  "remotedesktop-rfb",
  "remotedesktop-runtime",
  "remotedesktop-spice",

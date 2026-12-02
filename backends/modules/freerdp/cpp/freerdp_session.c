@@ -262,6 +262,7 @@ struct Session {
     int width, height, monitors, keyboardLayout;
     int scale; /* percent; the scale the far end is asked to draw its interface at */
     int compression;
+    int admin; /* connect to the console session */
     int connectTimeoutMs;
 };
 
@@ -2041,6 +2042,16 @@ static void applySettings(Session *s, rdpSettings *settings) {
     freerdp_settings_set_bool(settings, FreeRDP_RdpSecurity, FALSE);
     freerdp_settings_set_bool(settings, FreeRDP_UseRdpSecurityLayer, FALSE);
 
+    /* `mstsc /admin`: ask the server for its console session instead of a new
+       one. On a Windows client edition, where only one session is allowed,
+       this is often the only way in while someone is logged on at the
+       machine. The setting is deprecated in FreeRDP's public list but is the
+       one its own command line still sets for `/admin`. */
+    freerdp_settings_set_bool(settings, FreeRDP_ConsoleSession, s->admin != 0);
+    if (s->admin) {
+        LOGI("connecting to the console session");
+    }
+
     /* The minimum TLS version. 3.27.0 raised it to TLS 1.2 at OpenSSL's
        security level 2, from TLS 1.0 at level 1 set in 3.19.1. Level 1
        already refuses TLS 1.0 and 1.1 in OpenSSL 3, along with their SHA-1
@@ -2443,6 +2454,7 @@ vento_session *vento_freerdp_create(const vento_freerdp_config *cfg, const vento
     }
     s->configPath = dupOrNull(cfg->config_path);
     s->compression = cfg->compression;
+    s->admin = cfg->admin;
     /* A server ignores a scale outside the protocol's range, so an invalid
        value becomes 100. */
     s->scale = cfg->scale == 140 || cfg->scale == 180 ? cfg->scale : 100;

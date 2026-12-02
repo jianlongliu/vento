@@ -24,6 +24,7 @@ use api::backend::{Backend, Facts};
 use api::events::{Event, Mailbox};
 use api::kind::{Connect, Dirs, Platform};
 use api::options::Options;
+use platform_linux::ffmpeg::{FFmpeg, Hardware};
 
 use crate::keys;
 use crate::model::{Connection, Protocol};
@@ -70,6 +71,9 @@ fn start_backend(
             options.set(key, value);
         }
     }
+    if connection.admin && kind.options.iter().any(|spec| spec.key == "Admin") {
+        options.set("Admin", "true");
+    }
 
     let state_dir = store::state_dir();
     let dirs = Dirs {
@@ -112,7 +116,7 @@ fn start_backend(
         identity: None,
         client_name: &client_name,
         platform: Platform::Linux,
-        decoders: None,
+        decoders: Some(Arc::new(FFmpeg::new(Hardware::Auto))),
         audio: None,
     };
     let backend = kind.start(&connect)?;
@@ -191,7 +195,9 @@ enum State {
 }
 
 enum Prompt {
-    Credentials,
+    Credentials {
+        needs_user: bool,
+    },
     Trust {
         title: String,
         detail: String,
@@ -215,6 +221,7 @@ pub struct SessionWindow {
     buffer: Vec<u8>,
     prompt: Option<Prompt>,
     focus_password: bool,
+    username: gpui::Entity<TextInput>,
     password: gpui::Entity<TextInput>,
     info_open: bool,
     scale: ScaleMode,
@@ -280,6 +287,13 @@ impl SessionWindow {
         let receive_clipboard = connection.receive_clipboard;
         let grab_keyboard = connection.grab_keyboard;
         let save_password = connection.save_password;
+        let username = cx.new(|cx| {
+            TextInput::new(
+                "Username (DOMAIN\\user for a domain account)",
+                connection.username.clone(),
+                cx,
+            )
+        });
         let password = cx.new(|cx| TextInput::new("Password", "", cx).masked(true));
         let focus_handle = cx.focus_handle();
 
@@ -297,6 +311,7 @@ impl SessionWindow {
             buffer: Vec::new(),
             prompt: None,
             focus_password: false,
+            username,
             password,
             info_open: false,
             scale: ScaleMode::Auto,
@@ -359,13 +374,13 @@ impl SessionWindow {
                         self.schedule_reconnect(cx);
                     }
                 }
-                Event::CredentialsNeeded { .. } => {
+                Event::CredentialsNeeded { needs_user } => {
                     // A password from the editor or Quick Connect is only a
                     // guess until the server accepts it. Drop it, so a retry
                     // prompts instead of silently reusing the bad value.
                     self.pending_password = None;
                     cx.global::<Passwords>().forget(&self.connection.address());
-                    self.prompt = Some(Prompt::Credentials);
+                    self.prompt = Some(Prompt::Credentials { needs_user });
                     self.focus_password = true;
                 }
                 Event::PromptWithdrawn => {
@@ -531,6 +546,17 @@ impl SessionWindow {
     }
 
     fn answer_credentials(&mut self, cx: &mut Context<Self>) {
+        let needs_user = matches!(
+            self.prompt.as_ref(),
+            Some(Prompt::Credentials { needs_user: true })
+        );
+        let user = if needs_user {
+            let user = self.username.read(cx).content().trim().to_string();
+            self.connection.username = user.clone();
+            user
+        } else {
+            self.connection.username.clone()
+        };
         let password = self.password.read(cx).content();
         cx.global::<Passwords>()
             .set(&self.connection.address(), &password);
@@ -541,7 +567,7 @@ impl SessionWindow {
             log::warn!("could not save the password: {e}");
         }
         self.backend.answer_credentials(Some(Credentials {
-            user: self.connection.username.clone(),
+            user,
             domain: String::new(),
             password,
         }));
@@ -551,7 +577,7 @@ impl SessionWindow {
 
     fn cancel_prompt(&mut self, cx: &mut Context<Self>) {
         match self.prompt.take() {
-            Some(Prompt::Credentials) => self.backend.answer_credentials(None),
+            Some(Prompt::Credentials { .. }) => self.backend.answer_credentials(None),
             Some(_) => self.backend.answer_trust(false),
             None => {}
         }
@@ -561,7 +587,7 @@ impl SessionWindow {
 
     fn accept_prompt(&mut self, cx: &mut Context<Self>) {
         match self.prompt.take() {
-            Some(Prompt::Credentials) => self.answer_credentials(cx),
+            Some(Prompt::Credentials { .. }) => self.answer_credentials(cx),
             Some(Prompt::Message {
                 question: false, ..
             })
@@ -767,11 +793,22 @@ impl Drop for SessionWindow {
 
 impl Render for SessionWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The password prompt takes the keyboard as soon as it appears, so
-        // typing and then Enter work without touching the mouse.
-        if self.focus_password && matches!(self.prompt, Some(Prompt::Credentials)) {
+        // The credentials prompt takes the keyboard as soon as it appears, so
+        // typing and then Enter work without touching the mouse: the username
+        // when it is empty and the protocol needs one, the password otherwise.
+        let credentials = matches!(self.prompt.as_ref(), Some(Prompt::Credentials { .. }));
+        if self.focus_password && credentials {
+            let needs_user = matches!(
+                self.prompt.as_ref(),
+                Some(Prompt::Credentials { needs_user: true })
+            );
             self.focus_password = false;
-            window.focus(&self.password.read(cx).handle());
+            let focus = if needs_user && self.username.read(cx).content().trim().is_empty() {
+                self.username.read(cx).handle()
+            } else {
+                self.password.read(cx).handle()
+            };
+            window.focus(&focus);
         }
         // Prompt handlers have no window of their own; hand the keyboard back
         // to the session once the sheet is gone.
@@ -1018,6 +1055,9 @@ impl SessionWindow {
                 rows.push(("Sent".into(), format_bytes(sent)));
             }
         }
+        if let Some(status) = self.backend.decoder_status() {
+            rows.push(("Decoder".into(), status));
+        }
         if let Some(at) = self.last_frame {
             rows.push((
                 "Last frame".into(),
@@ -1189,13 +1229,28 @@ impl SessionWindow {
             return div().into_any_element();
         };
         let (title, detail) = match prompt {
-            Prompt::Credentials => ("Password required".to_string(), String::new()),
+            Prompt::Credentials { needs_user } => (
+                if *needs_user {
+                    "Credentials required".to_string()
+                } else {
+                    "Password required".to_string()
+                },
+                if *needs_user {
+                    format!(
+                        "{} needs a username and password.",
+                        self.connection.address()
+                    )
+                } else {
+                    String::new()
+                },
+            ),
             Prompt::Trust { title, detail } => (title.clone(), detail.clone()),
             Prompt::Message { text, .. } => ("Message from the server".to_string(), text.clone()),
         };
-        let is_credentials = matches!(prompt, Prompt::Credentials);
+        let is_credentials = matches!(prompt, Prompt::Credentials { .. });
+        let needs_user = matches!(prompt, Prompt::Credentials { needs_user: true });
         let accept_label = match prompt {
-            Prompt::Credentials => "Connect".to_string(),
+            Prompt::Credentials { .. } => "Connect".to_string(),
             Prompt::Trust { .. } => "Trust".to_string(),
             Prompt::Message { confirm, .. } => confirm.clone(),
         };
@@ -1246,17 +1301,20 @@ impl SessionWindow {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(4.))
+                            .gap(px(8.))
                             .px(px(22.))
                             .pb(px(16.))
+                            .children(needs_user.then(|| self.username.clone()))
                             .child(self.password.clone())
                             .child(
                                 div()
                                     .text_size(px(10.5))
                                     .text_color(theme::text_tertiary())
-                                    .child(
-                                        "VNC password — no username needed. Press Enter to connect.",
-                                    ),
+                                    .child(if needs_user {
+                                        "RDP credentials. Use DOMAIN\\user for a domain account. Press Enter to connect."
+                                    } else {
+                                        "VNC password — no username needed. Press Enter to connect."
+                                    }),
                             )
                             .into_any_element()
                     }))

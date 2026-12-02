@@ -36,6 +36,7 @@ fn main() {
         .windows(2)
         .find(|pair| pair[0] == "--backend")
         .map(|pair| pair[1].clone());
+    let admin = args.iter().any(|arg| arg == "--admin");
 
     if args.iter().any(|arg| arg == "-h" || arg == "--help") {
         about::print_help();
@@ -60,7 +61,7 @@ fn main() {
         passwords::init(cx);
         cx.bind_keys(text_input::key_bindings());
         if let Some(address) = connect {
-            let connection = connection_from_address(&address, backend.as_deref());
+            let connection = connection_from_address(&address, backend.as_deref(), admin);
             let password = std::env::var("VENTOX_PASSWORD").unwrap_or_default();
             if let Err(e) = session::open(connection, password, true, cx) {
                 log::error!("could not start the session: {e}");
@@ -107,7 +108,7 @@ fn open_manager(cx: &mut App) {
     .expect("failed to open the connection manager");
 }
 
-fn connection_from_address(address: &str, backend: Option<&str>) -> Connection {
+fn connection_from_address(address: &str, backend: Option<&str>, admin: bool) -> Connection {
     let protocol = match backend.unwrap_or("tigervnc") {
         "libvnc" => Protocol::VncLibVnc,
         "rfb" | "rust" => Protocol::VncRust,
@@ -136,5 +137,6 @@ fn connection_from_address(address: &str, backend: Option<&str>) -> Connection {
         receive_clipboard: true,
         grab_keyboard: true,
         save_password: false,
+        admin,
     }
 }

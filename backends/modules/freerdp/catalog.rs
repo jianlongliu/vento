@@ -77,6 +77,14 @@ pub static OPTIONS: &[Spec] = &[
         ],
     ),
     bool(
+        "Admin",
+        "Admin session",
+        "Connect to the console session, as mstsc /admin does. On a Windows client edition only one session is allowed, so this is often the only way in while someone is logged on at the machine.",
+        false,
+        Scope::Connection,
+        false,
+    ),
+    bool(
         "LegacyTls",
         "Legacy TLS",
         "Allow TLS 1.0 and 1.1 and their weaker keys, for a server that has nothing newer, such as Windows 7 or Server 2008 R2 without updates.",
@@ -186,6 +194,7 @@ mod tests {
             keys,
             [
                 "Nla",
+                "Admin",
                 "LegacyTls",
                 "DesktopSize",
                 "Scale",

@@ -64,6 +64,7 @@ struct EditorState {
     receive_clipboard: bool,
     grab_keyboard: bool,
     save_password: bool,
+    admin: bool,
     delete_armed: bool,
     scroll: ScrollHandle,
 }
@@ -132,6 +133,7 @@ impl VentoxApp {
                 true,
                 true,
                 true,
+                false,
             ));
         }
         app
@@ -150,6 +152,7 @@ impl VentoxApp {
         receive_clipboard: bool,
         grab_keyboard: bool,
         save_password: bool,
+        admin: bool,
     ) -> EditorState {
         let name: SharedString = name.to_owned().into();
         let host: SharedString = host.to_owned().into();
@@ -185,6 +188,7 @@ impl VentoxApp {
             receive_clipboard,
             grab_keyboard,
             save_password,
+            admin,
             delete_armed: false,
             scroll: ScrollHandle::new(),
         }
@@ -260,6 +264,7 @@ impl VentoxApp {
             self.settings.receive_clipboard,
             self.settings.grab_keyboard,
             true,
+            false,
         );
         window.focus(&editor.name.read(cx).handle());
         self.notice = None;
@@ -282,6 +287,7 @@ impl VentoxApp {
             c.receive_clipboard,
             c.grab_keyboard,
             c.save_password,
+            c.admin,
         );
         window.focus(&editor.name.read(cx).handle());
         self.notice = None;
@@ -331,6 +337,7 @@ impl VentoxApp {
             receive_clipboard: editor.receive_clipboard,
             grab_keyboard: editor.grab_keyboard,
             save_password: editor.save_password,
+            admin: editor.admin,
         };
         // Saving a connection keeps its password for this run, and, when
         // asked to, across runs in the encrypted secrets file.
@@ -463,6 +470,7 @@ impl VentoxApp {
                     receive_clipboard: self.settings.receive_clipboard,
                     grab_keyboard: self.settings.grab_keyboard,
                     save_password: false,
+                    admin: false,
                 };
                 let password = quick.password.read(cx).content();
                 self.quick_connect = None;
@@ -1508,12 +1516,15 @@ impl VentoxApp {
                                         cx,
                                     ))
                                     .child(toggle_row("Grab keyboard", editor.grab_keyboard, 2, cx))
-                                    .child(toggle_row(
-                                        "Save password",
-                                        editor.save_password,
-                                        3,
-                                        cx,
-                                    )),
+                                    .child(toggle_row("Save password", editor.save_password, 3, cx))
+                                    .when(editor.protocol == Protocol::RdpFreeRdp, |s| {
+                                        s.child(toggle_row(
+                                            "Admin session (/admin)",
+                                            editor.admin,
+                                            4,
+                                            cx,
+                                        ))
+                                    }),
                             ),
                     )
                     // Footer
@@ -2397,7 +2408,9 @@ fn toggle_row(
                     0 => editor.send_clipboard = !editor.send_clipboard,
                     1 => editor.receive_clipboard = !editor.receive_clipboard,
                     2 => editor.grab_keyboard = !editor.grab_keyboard,
-                    _ => editor.save_password = !editor.save_password,
+                    3 => editor.save_password = !editor.save_password,
+                    4 => editor.admin = !editor.admin,
+                    _ => {}
                 }
             }
             cx.notify();

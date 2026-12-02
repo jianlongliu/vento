@@ -48,6 +48,7 @@ The package installs:
 ventox                                   # connection manager / 连接管理器
 ventox --connect 192.0.2.10:5900         # direct session, TigerVNC by default / 直接连接，默认 TigerVNC
 ventox --backend libvnc --connect host:5900
+ventox --backend freerdp --admin --connect 192.0.2.10:3389  # console session / 控制台会话
 ventox --list-backends                   # backend versions / 后端版本
 ventox --versions                        # app, toolkit, compiler and backend versions / 应用、工具链、编译器与后端版本
 ventox --help
@@ -64,9 +65,9 @@ Available backends:
 | SPICE | SPICE |
 | RustDesk | Saved-connection type only; not wired up<br>仅保留连接类型，尚未接入 |
 
-The connection manager supports saved connections, Quick Connect, a right-click menu for Connect/Edit/Delete, and per-connection clipboard and keyboard options. Passwords can be saved with the connection; they are encrypted at rest.
+The connection manager supports saved connections, Quick Connect, a right-click menu for Connect/Edit/Delete, and per-connection clipboard and keyboard options. FreeRDP connections also have an Admin session switch (`/admin`), which attaches to the console session. Passwords can be saved with the connection; they are encrypted at rest.
 
-连接管理器支持保存连接、快速连接、右键 Connect/Edit/Delete 菜单，以及每个连接独立的剪贴板和键盘选项。密码可以随连接保存，并以加密形式落盘。
+连接管理器支持保存连接、快速连接、右键 Connect/Edit/Delete 菜单，以及每个连接独立的剪贴板和键盘选项。FreeRDP 连接另有 Admin session（`/admin`）开关，用于连接控制台会话。密码可以随连接保存，并以加密形式落盘。
 
 In a session, `Ctrl+I` toggles the information panel. The password prompt takes focus automatically; Enter submits and Escape cancels.
 
@@ -106,20 +107,18 @@ The theme and the default clipboard/keyboard options for new connections are cha
 ## Build from source / 从源码构建
 
 ```sh
-git submodule update --init --depth 1 third_party/ironrdp third_party/ryll
-./patch.sh -n ironrdp ryll
-./linux-gpui/scripts/fetch-backends.sh release
+./linux-gpui/scripts/setup-backends.sh release
 cd linux-gpui
 cargo build --release --locked
 ```
 
-`scripts/setup-backends.sh` performs the submodule, patch and library steps together. The C backend libraries are loaded at run time from `lib/` beside the binary; the prebuilt libraries come from the upstream Vento release.
+`scripts/setup-backends.sh` performs the submodule, patch and library steps together. The C backend libraries are loaded at run time from `lib/` beside the binary. LibVNC and TigerVNC are prebuilt from the upstream Vento release; FreeRDP is built from `backends/` by the GPUI build script so the fork's console-session and H.264 changes are included.
 
-`scripts/setup-backends.sh` 会一次性完成子模块、补丁和库的准备工作。C 后端库在运行时从二进制旁的 `lib/` 加载；预编译库来自上游 Vento 发布。
+`scripts/setup-backends.sh` 会一次性完成子模块、补丁和库的准备工作。C 后端库在运行时从二进制旁的 `lib/` 加载。LibVNC 与 TigerVNC 使用上游 Vento 发布的预编译库；FreeRDP 由 GPUI 构建脚本从 `backends/` 源码编译，以包含本 fork 的 console session 与 H.264 改动。
 
-Build requirements on Arch Linux: Rust, Cargo, Clang/libclang, pkgconf, freetype2, fontconfig, Wayland and libxkbcommon development files.
+Build requirements on Arch Linux: Rust, Cargo, Clang/libclang, pkgconf, Meson, Ninja, NASM, freetype2, fontconfig, Wayland and libxkbcommon development files.
 
-Arch Linux 构建依赖：Rust、Cargo、Clang/libclang、pkgconf、freetype2、fontconfig、Wayland 和 libxkbcommon 开发文件。
+Arch Linux 构建依赖：Rust、Cargo、Clang/libclang、pkgconf、Meson、Ninja、NASM、freetype2、fontconfig、Wayland 和 libxkbcommon 开发文件。
 
 ## Known limitations / 已知限制
 
