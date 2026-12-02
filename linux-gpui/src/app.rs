@@ -12,8 +12,8 @@
 use crate::about;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ScrollHandle,
-    SharedString, Window, div, px, relative, rgba, svg,
+    AnyElement, Context, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, PathPromptOptions,
+    ScrollHandle, SharedString, Window, div, px, relative, rgba, svg,
 };
 
 use crate::model::{Connection, Protocol};
@@ -415,11 +415,103 @@ impl VentoxApp {
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.notice = None;
         self.settings_open = true;
         if self.settings.theme == theme::ThemeChoice::Auto {
             let dark = theme::window_dark(window.appearance());
             theme::apply(theme::palette_for(self.settings.theme, Some(dark)));
             cx.refresh_windows();
+        }
+        cx.notify();
+    }
+
+    fn export_connections(&mut self, cx: &mut Context<Self>) {
+        let dir = store::export_dir();
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            self.notice = Some(format!("Export failed: {error}"));
+            cx.notify();
+            return;
+        }
+        let suggested = store::suggested_export_name();
+        let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
+        let connections = self.connections.clone();
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(Some(path))) => {
+                        this.notice = Some(match store::export_to(&path, &connections) {
+                            Ok(()) => format!(
+                                "Exported {} connection(s) to {}",
+                                connections.len(),
+                                path.display()
+                            ),
+                            Err(error) => format!("Export failed: {error}"),
+                        });
+                    }
+                    Ok(Ok(None)) => {}
+                    Ok(Err(error)) => this.notice = Some(format!("Export failed: {error}")),
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn import_connections(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select a connections JSON".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        this.import_from_path(&path, cx);
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => {
+                    this.notice = Some(format!("Import failed: {error}"));
+                    cx.notify();
+                }
+                Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
+    fn import_from_path(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        match store::import(path) {
+            Ok(imported) => {
+                let (mut added, mut skipped) = (0usize, 0usize);
+                for connection in imported {
+                    let duplicate = self.connections.iter().any(|existing| {
+                        existing.protocol == connection.protocol
+                            && existing.host == connection.host
+                            && existing.port == connection.port
+                    });
+                    if duplicate {
+                        skipped += 1;
+                    } else {
+                        self.connections.push(connection);
+                        added += 1;
+                    }
+                }
+                if self.persist
+                    && let Err(error) = store::save(&self.connections)
+                {
+                    log::warn!("could not write {}: {error}", store::path().display());
+                }
+                self.notice = Some(format!(
+                    "Imported {added} connection(s); {skipped} duplicate(s) skipped."
+                ));
+            }
+            Err(error) => self.notice = Some(format!("Import failed: {error}")),
         }
         cx.notify();
     }
@@ -560,10 +652,6 @@ impl VentoxApp {
             log::warn!("could not write {}: {e}", store::path().display());
         }
         cx.notify();
-    }
-
-    fn online_count(&self) -> usize {
-        self.connections.iter().filter(|c| c.online).count()
     }
 
     fn filtered_indices(&self, connections: &[Connection]) -> Vec<usize> {
@@ -765,15 +853,6 @@ impl VentoxApp {
                                             .child(c.address()),
                                     ),
                             )
-                            .when(c.online, |s| {
-                                s.child(
-                                    div()
-                                        .size(px(6.))
-                                        .rounded_full()
-                                        .bg(theme::green())
-                                        .mr(px(2.)),
-                                )
-                            })
                     })),
             )
             .child(div().flex_1())
@@ -855,10 +934,7 @@ impl VentoxApp {
                                 div()
                                     .text_size(theme::TEXT_SMALL)
                                     .text_color(theme::text_tertiary())
-                                    .child(connection_summary(
-                                        connections.len(),
-                                        self.online_count(),
-                                    )),
+                                    .child(connection_summary(connections.len())),
                             ),
                     )
                     .child(
@@ -1144,8 +1220,6 @@ impl VentoxApp {
                             .gap(px(8.))
                             .px(px(24.))
                             .py(px(14.))
-                            .border_t_1()
-                            .border_color(theme::border_soft())
                             .child(quick_cancel_button(cx))
                             .child(
                                 div()
@@ -1235,6 +1309,14 @@ impl VentoxApp {
                             )
                             .child(settings_close_button(cx)),
                     )
+                    .children(self.notice.as_ref().map(|notice| {
+                        div()
+                            .px(px(24.))
+                            .pb(px(10.))
+                            .text_size(theme::TEXT_SMALL)
+                            .text_color(theme::text_secondary())
+                            .child(notice.clone())
+                    }))
                     .child(
                         div()
                             .id("settings-rows")
@@ -1295,6 +1377,65 @@ impl VentoxApp {
                                 2,
                                 cx,
                             ))
+                            .child(
+                                div()
+                                    .text_size(theme::TEXT_MICRO)
+                                    .font_weight(theme::WEIGHT_SEMIBOLD)
+                                    .text_color(theme::text_tertiary())
+                                    .child("Data"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .id("import-connections")
+                                            .flex()
+                                            .items_center()
+                                            .h(px(32.))
+                                            .px(px(14.))
+                                            .rounded_lg()
+                                            .bg(theme::surface())
+                                            .border_1()
+                                            .border_color(theme::border())
+                                            .hover(|s| s.bg(theme::surface_hover()))
+                                            .cursor_pointer()
+                                            .text_size(theme::TEXT_CONTROL)
+                                            .text_color(theme::text_secondary())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.import_connections(cx)
+                                            }))
+                                            .child("Import connections"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("export-connections")
+                                            .flex()
+                                            .items_center()
+                                            .h(px(32.))
+                                            .px(px(14.))
+                                            .rounded_lg()
+                                            .bg(theme::surface())
+                                            .border_1()
+                                            .border_color(theme::border())
+                                            .hover(|s| s.bg(theme::surface_hover()))
+                                            .cursor_pointer()
+                                            .text_size(theme::TEXT_CONTROL)
+                                            .text_color(theme::text_secondary())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.export_connections(cx)
+                                            }))
+                                            .child("Export connections"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(theme::TEXT_MICRO)
+                                    .text_color(theme::text_tertiary())
+                                    .child("Connections only. Passwords are never exported."),
+                            )
                             .child(
                                 div()
                                     .my(px(2.))
@@ -1391,8 +1532,6 @@ impl VentoxApp {
                             .justify_end()
                             .px(px(24.))
                             .py(px(14.))
-                            .border_t_1()
-                            .border_color(theme::border_soft())
                             .child(
                                 div()
                                     .id("settings-close")
@@ -1586,8 +1725,6 @@ impl VentoxApp {
                             .justify_between()
                             .px(px(24.))
                             .py(px(14.))
-                            .border_t_1()
-                            .border_color(theme::border_soft())
                             .child(div().when(!is_new, |s| {
                                 s.child(
                                     div()
@@ -2002,16 +2139,11 @@ fn password_hint(text: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-fn connection_summary(saved: usize, online: usize) -> String {
-    let saved = match saved {
+fn connection_summary(saved: usize) -> String {
+    match saved {
         0 => "No saved connections".to_string(),
         1 => "1 saved connection".to_string(),
         count => format!("{count} saved connections"),
-    };
-    match online {
-        0 => saved,
-        1 => format!("{saved}, 1 online"),
-        count => format!("{saved}, {count} online"),
     }
 }
 
@@ -2325,23 +2457,24 @@ fn preview(connection: &Connection) -> impl IntoElement {
                 .text_color(theme::fade(color, 0.08))
                 .child(connection.protocol.label()),
         )
-        .when(connection.online, |s| {
+        .when(connection.pinned, |s| {
             s.child(
                 div()
                     .absolute()
-                    .right(px(14.))
-                    .top(px(12.))
+                    .right(px(10.))
+                    .top(px(10.))
                     .flex()
                     .items_center()
-                    .gap(px(4.))
-                    .px(px(6.))
-                    .py(px(2.))
-                    .rounded_sm()
+                    .justify_center()
+                    .size(px(22.))
+                    .rounded_md()
                     .bg(rgba(0x00000033))
-                    .text_size(theme::TEXT_MICRO)
-                    .text_color(theme::green())
-                    .child(div().size(px(4.)).rounded_full().bg(theme::green()))
-                    .child("Online"),
+                    .child(
+                        svg()
+                            .path("icons/pin.svg")
+                            .size(px(12.))
+                            .text_color(theme::accent()),
+                    ),
             )
         })
         .child(

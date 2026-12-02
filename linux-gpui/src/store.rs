@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -153,6 +153,46 @@ pub fn save(connections: &[Connection]) -> io::Result<()> {
     Ok(())
 }
 
+/// Where the save dialog starts.
+pub fn export_dir() -> PathBuf {
+    data_dir().join("exports")
+}
+
+/// The default filename offered by the save dialog.
+pub fn suggested_export_name() -> String {
+    format!("connections-{}.json", timestamp())
+}
+
+/// Write the connection library to the chosen path.
+pub fn export_to(path: &Path, connections: &[Connection]) -> io::Result<()> {
+    fs::write(path, encode(connections)?)
+}
+
+/// Read a connections file written by `export_to`.
+pub fn import(path: &Path) -> io::Result<Vec<Connection>> {
+    let data = fs::read(path)?;
+    decode(&data)
+}
+
+/// A local-time stamp for export filenames. `date` is part of coreutils on
+/// every Linux system this app targets; the epoch is the fallback.
+fn timestamp() -> String {
+    std::process::Command::new("date")
+        .arg("+%Y%m%d-%H%M%S")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs().to_string())
+                .unwrap_or_else(|_| "unknown".to_string())
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +272,22 @@ mod tests {
             {"name":"Old","host":"example.test","port":5900,"protocol":"tigervnc","username":""}
         ]}"#;
         assert!(!decode(old).unwrap()[0].pinned);
+    }
+
+    #[test]
+    fn import_reads_an_exported_file() {
+        let dir = std::env::temp_dir().join(format!("ventox-import-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("connections.json");
+        let mut connection = connection(Protocol::VncTigerVnc);
+        connection.pinned = true;
+        export_to(&path, &[connection]).unwrap();
+
+        let imported = import(&path).unwrap();
+        assert_eq!(imported.len(), 1);
+        assert!(imported[0].pinned);
+        assert_eq!(imported[0].protocol, Protocol::VncTigerVnc);
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
