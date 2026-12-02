@@ -674,8 +674,6 @@ impl VentoxApp {
             .h_full()
             .flex_shrink_0()
             .bg(theme::sidebar_bg())
-            .border_r_1()
-            .border_color(theme::border_soft())
             // Search
             .child(
                 div()
@@ -768,9 +766,8 @@ impl VentoxApp {
             // Footer
             .child(
                 div()
-                    .border_t_1()
-                    .border_color(theme::border_soft())
                     .p(px(8.))
+                    .pt(px(10.))
                     .flex()
                     .flex_col()
                     .gap(px(2.))
