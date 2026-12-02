@@ -689,10 +689,10 @@ impl VentoxApp {
                     .px(px(18.))
                     .pt(px(6.))
                     .pb(px(6.))
-                    .text_size(px(9.5))
+                    .text_size(px(10.5))
                     .font_weight(theme::WEIGHT_SEMIBOLD)
                     .text_color(theme::text_tertiary())
-                    .child("CONNECTIONS"),
+                    .child("Connections"),
             )
             // Connection list
             .child(
@@ -844,10 +844,9 @@ impl VentoxApp {
                                 div()
                                     .text_size(theme::TEXT_SMALL)
                                     .text_color(theme::text_tertiary())
-                                    .child(format!(
-                                        "{} saved · {} online",
+                                    .child(connection_summary(
                                         connections.len(),
-                                        self.online_count()
+                                        self.online_count(),
                                     )),
                             ),
                     )
@@ -1048,7 +1047,7 @@ impl VentoxApp {
                                         div()
                                             .text_size(px(18.))
                                             .font_weight(theme::WEIGHT_SEMIBOLD)
-                                            .child("Quick Connect"),
+                                            .child("Quick connect"),
                                     )
                                     .child(
                                         div()
@@ -1242,7 +1241,7 @@ impl VentoxApp {
                                     .text_size(px(9.5))
                                     .font_weight(theme::WEIGHT_SEMIBOLD)
                                     .text_color(theme::text_tertiary())
-                                    .child("NEW CONNECTIONS"),
+                                    .child("New connections"),
                             )
                             .child(settings_toggle_row(
                                 "Send clipboard text",
@@ -1435,9 +1434,9 @@ impl VentoxApp {
                                             .text_size(px(19.))
                                             .font_weight(theme::WEIGHT_SEMIBOLD)
                                             .child(if is_new {
-                                                "New Connection"
+                                                "New connection"
                                             } else {
-                                                "Edit Connection"
+                                                "Edit connection"
                                             }),
                                     )
                                     .child(
@@ -1735,7 +1734,7 @@ fn quick_connect_button(cx: &mut Context<VentoxApp>) -> AnyElement {
         .font_weight(theme::WEIGHT_MEDIUM)
         .text_color(theme::text_secondary())
         .on_click(cx.listener(|this, _, window, cx| this.open_quick_connect(window, cx)))
-        .child("Quick Connect")
+        .child("Quick connect")
         .into_any_element()
 }
 
@@ -1904,6 +1903,19 @@ fn password_hint(text: &'static str) -> AnyElement {
         .into_any_element()
 }
 
+fn connection_summary(saved: usize, online: usize) -> String {
+    let saved = match saved {
+        0 => "No saved connections".to_string(),
+        1 => "1 saved connection".to_string(),
+        count => format!("{count} saved connections"),
+    };
+    match online {
+        0 => saved,
+        1 => format!("{saved}, 1 online"),
+        count => format!("{saved}, {count} online"),
+    }
+}
+
 fn new_connection_button(cx: &mut Context<VentoxApp>) -> AnyElement {
     div()
         .id("new-connection")
@@ -1921,11 +1933,56 @@ fn new_connection_button(cx: &mut Context<VentoxApp>) -> AnyElement {
         .text_color(theme::accent_text())
         .on_click(cx.listener(|this, _, window, cx| this.open_new_editor(window, cx)))
         .child(div().text_size(px(15.)).child("+"))
-        .child("New Connection")
+        .child("New connection")
         .into_any_element()
 }
 
 fn empty_state(searching: bool, cx: &mut Context<VentoxApp>) -> AnyElement {
+    let (title, body) = if searching {
+        (
+            "No matches",
+            "Nothing in your saved connections matches that search.",
+        )
+    } else {
+        (
+            "Start a remote session",
+            "Open a saved host, or connect to an address right now.",
+        )
+    };
+
+    let action = if searching {
+        div()
+            .id("clear-search")
+            .flex()
+            .items_center()
+            .h(px(32.))
+            .px(px(14.))
+            .rounded_lg()
+            .cursor_pointer()
+            .bg(theme::surface())
+            .border_1()
+            .border_color(theme::border())
+            .hover(|s| s.bg(theme::surface_hover()))
+            .text_size(px(12.))
+            .text_color(theme::text_secondary())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.query_input
+                    .update(cx, |input, cx| input.set_content("", cx));
+                this.query.clear();
+                cx.notify();
+            }))
+            .child("Clear search")
+            .into_any_element()
+    } else {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(new_connection_button(cx))
+            .child(quick_connect_button(cx))
+            .into_any_element()
+    };
+
     div()
         .size_full()
         .min_h(px(380.))
@@ -1933,75 +1990,51 @@ fn empty_state(searching: bool, cx: &mut Context<VentoxApp>) -> AnyElement {
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(10.))
         .child(
             div()
                 .flex()
-                .items_center()
-                .justify_center()
-                .size(px(64.))
-                .rounded_xl()
-                .bg(theme::fade(theme::accent(), 0.12))
-                .text_size(px(26.))
-                .font_weight(theme::WEIGHT_BOLD)
-                .text_color(theme::accent())
-                .child("V"),
-        )
-        .child(
-            div()
-                .mt(px(4.))
-                .text_size(px(17.))
-                .font_weight(theme::WEIGHT_SEMIBOLD)
-                .child(if searching {
-                    "No matches"
-                } else {
-                    "No connections yet"
+                .flex_col()
+                .gap(px(12.))
+                .w(px(420.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_size(theme::TEXT_TITLE)
+                                .font_weight(theme::WEIGHT_SEMIBOLD)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme::TEXT_SMALL)
+                                .line_height(px(17.))
+                                .text_color(theme::text_secondary())
+                                .child(body),
+                        ),
+                )
+                .child(action)
+                .when(!searching, |s| {
+                    s.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .pt(px(4.))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(theme::text_secondary())
+                                    .child("Supports"),
+                            )
+                            .child(protocol_family(Protocol::VncTigerVnc))
+                            .child(protocol_family(Protocol::RdpFreeRdp))
+                            .child(protocol_family(Protocol::Spice)),
+                    )
                 }),
         )
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(theme::text_secondary())
-                .child(if searching {
-                    "Nothing in your library matches that search."
-                } else {
-                    "Add a remote desktop to get started."
-                }),
-        )
-        .children(if searching {
-            Some(
-                div()
-                    .id("clear-search")
-                    .mt(px(8.))
-                    .flex()
-                    .items_center()
-                    .h(px(32.))
-                    .px(px(14.))
-                    .rounded_lg()
-                    .cursor_pointer()
-                    .bg(theme::surface())
-                    .border_1()
-                    .border_color(theme::border())
-                    .hover(|s| s.bg(theme::surface_hover()))
-                    .text_size(px(12.))
-                    .text_color(theme::text_secondary())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.query_input
-                            .update(cx, |input, cx| input.set_content("", cx));
-                        this.query.clear();
-                        cx.notify();
-                    }))
-                    .child("Clear search")
-                    .into_any_element(),
-            )
-        } else {
-            Some(
-                div()
-                    .mt(px(8.))
-                    .child(new_connection_button(cx))
-                    .into_any_element(),
-            )
-        })
         .into_any_element()
 }
 
@@ -2157,6 +2190,21 @@ fn protocol_chip(protocol: Protocol) -> impl IntoElement {
         .font_weight(theme::WEIGHT_SEMIBOLD)
         .text_color(protocol.color())
         .child(protocol.label())
+}
+
+fn protocol_family(protocol: Protocol) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .child(div().size(px(5.)).rounded_full().bg(protocol.color()))
+        .child(
+            div()
+                .text_size(px(10.5))
+                .text_color(theme::text_secondary())
+                .child(protocol.family()),
+        )
+        .into_any_element()
 }
 
 fn preview(connection: &Connection) -> impl IntoElement {
