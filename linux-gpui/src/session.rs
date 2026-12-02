@@ -641,13 +641,13 @@ impl SessionWindow {
         self.remote_size = Some(size);
     }
 
-    /// Where the desktop is drawn, in canvas coordinates: the scale (logical
+    /// Where the desktop is drawn, in window coordinates: the scale (logical
     /// pixels per desktop pixel), its origin, and its size. Painting and
     /// pointer mapping both go through this, so they cannot disagree.
     fn image_layout(&self, window: &Window) -> Option<ImageLayout> {
         let size = window.bounds().size;
         let titlebar = if window.is_fullscreen() { 0. } else { 38. };
-        layout_for(
+        let mut layout = layout_for(
             self.scale,
             (self.facts.width as f32, self.facts.height as f32),
             (
@@ -655,7 +655,11 @@ impl SessionWindow {
                 (f32::from(size.height) - titlebar).max(1.),
             ),
             window.scale_factor(),
-        )
+        )?;
+        // Mouse events are in window coordinates; the canvas starts below the
+        // titlebar, so the painting side takes it back off again.
+        layout.y += titlebar;
+        Some(layout)
     }
 
     fn remote_point(
@@ -939,7 +943,7 @@ impl Render for SessionWindow {
                             (Some(image), Some(layout)) => div()
                                 .absolute()
                                 .left(px(layout.x))
-                                .top(px(layout.y))
+                                .top(px(layout.y - if fullscreen { 0. } else { 38. }))
                                 .w(px(layout.width))
                                 .h(px(layout.height))
                                 .child(
