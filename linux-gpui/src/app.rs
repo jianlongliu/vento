@@ -1138,7 +1138,10 @@ impl VentoxApp {
     }
 
     fn settings_overlay(&self, dark: bool, cx: &mut Context<Self>) -> AnyElement {
-        let about_rows = about::rows();
+        let about_rows: Vec<_> = about::rows()
+            .into_iter()
+            .filter(|(label, _)| !matches!(*label, "Source" | "Upstream" | "License"))
+            .collect();
         let about_split = about_rows.len().div_ceil(2);
         div()
             .id("settings-scrim")
@@ -1275,13 +1278,31 @@ impl VentoxApp {
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(2.))
+                                    .gap(px(3.))
                                     .child(
                                         div()
                                             .text_size(theme::TEXT_SMALL)
                                             .text_color(theme::text())
-                                            .child("Free software — source: github.com/jianlongliu/vento"),
+                                            .child("Free software."),
                                     )
+                                    .child(about_link(
+                                        "Source",
+                                        "github.com/jianlongliu/vento",
+                                        about::SOURCE_URL,
+                                        cx,
+                                    ))
+                                    .child(about_link(
+                                        "Upstream",
+                                        "github.com/pgaskin/vento",
+                                        about::UPSTREAM_URL,
+                                        cx,
+                                    ))
+                                    .child(about_link(
+                                        "License",
+                                        "GPL-3.0-or-later",
+                                        about::LICENSE_URL,
+                                        cx,
+                                    ))
                                     .child(
                                         div()
                                             .text_size(theme::TEXT_MICRO)
@@ -1659,13 +1680,9 @@ fn theme_card(
         .rounded_lg()
         .bg(palette.surface)
         .border_1()
-        .border_color(if active {
-            palette.accent
-        } else {
-            palette.border
-        })
+        .border_color(rgba(0x00000000))
         .cursor_pointer()
-        .hover(|s| s.border_color(theme::accent()))
+        .hover(move |s| s.border_color(palette.border_strong))
         .on_click(cx.listener(move |this, _, window, cx| this.set_theme(choice, window, cx)))
         .child(
             div()
@@ -1680,12 +1697,7 @@ fn theme_card(
                         .child(choice.label()),
                 )
                 .when(active, |s| {
-                    s.child(
-                        div()
-                            .text_size(theme::TEXT_CONTROL)
-                            .text_color(palette.accent)
-                            .child("●"),
-                    )
+                    s.child(div().size(px(8.)).rounded_full().bg(palette.accent))
                 }),
         )
         .child(
@@ -1757,7 +1769,7 @@ fn quick_close_button(cx: &mut Context<VentoxApp>) -> AnyElement {
 
 fn settings_close_button(cx: &mut Context<VentoxApp>) -> AnyElement {
     div()
-        .id("settings-close")
+        .id("settings-close-icon")
         .flex()
         .items_center()
         .justify_center()
@@ -1847,6 +1859,39 @@ fn quick_protocol_pill(
         .into_any_element()
 }
 
+fn about_link(
+    label: &'static str,
+    text: &'static str,
+    url: &'static str,
+    cx: &mut Context<VentoxApp>,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(
+            div()
+                .w(px(64.))
+                .text_size(theme::TEXT_SMALL)
+                .text_color(theme::text_tertiary())
+                .child(label),
+        )
+        .child(link_button(text, url, cx))
+        .into_any_element()
+}
+
+fn link_button(label: &'static str, url: &'static str, cx: &mut Context<VentoxApp>) -> AnyElement {
+    div()
+        .id(label)
+        .cursor_pointer()
+        .text_size(theme::TEXT_SMALL)
+        .text_color(theme::accent())
+        .hover(|s| s.text_color(theme::accent_hover()).underline())
+        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+        .child(label)
+        .into_any_element()
+}
+
 fn settings_toggle_row(
     label: &'static str,
     on: bool,
@@ -1861,7 +1906,7 @@ fn settings_toggle_row(
         .h(px(30.))
         .rounded_md()
         .cursor_pointer()
-        .hover(|s| s.bg(theme::surface_hover()))
+        .hover(|s| s.bg(theme::fade(theme::text(), 0.05)))
         .child(
             div()
                 .px(px(4.))
@@ -2418,7 +2463,7 @@ fn toggle_row(
         .h(px(30.))
         .rounded_md()
         .cursor_pointer()
-        .hover(|s| s.bg(theme::surface_hover()))
+        .hover(|s| s.bg(theme::fade(theme::text(), 0.05)))
         .child(
             div()
                 .px(px(4.))

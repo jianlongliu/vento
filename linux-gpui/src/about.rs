@@ -6,6 +6,10 @@
 
 use crate::model::Protocol;
 
+pub const SOURCE_URL: &str = "https://github.com/jianlongliu/vento";
+pub const UPSTREAM_URL: &str = "https://github.com/pgaskin/vento";
+pub const LICENSE_URL: &str = "https://github.com/jianlongliu/vento/blob/master/LICENSE";
+
 pub fn rows() -> Vec<(&'static str, String)> {
     vec![
         ("Ventox", env!("CARGO_PKG_VERSION").to_string()),
