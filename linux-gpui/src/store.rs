@@ -12,9 +12,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{Connection, Protocol};
 
+/// The connection library: saved machines plus the groups that have no
+/// members yet. Both live in the same file so export and import round-trip
+/// empty groups too.
+#[derive(Clone, Debug, Default)]
+pub struct Library {
+    pub groups: Vec<String>,
+    pub connections: Vec<Connection>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct StoreFile {
+    #[serde(default)]
     version: u32,
+    #[serde(default)]
+    groups: Vec<String>,
+    #[serde(default)]
     connections: Vec<StoredConnection>,
 }
 
@@ -38,6 +51,8 @@ struct StoredConnection {
     admin: bool,
     #[serde(default)]
     pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<String>,
 }
 
 fn yes() -> bool {
@@ -58,6 +73,7 @@ impl From<&Connection> for StoredConnection {
             save_password: c.save_password,
             admin: c.admin,
             pinned: c.pinned,
+            group: c.group.clone(),
         }
     }
 }
@@ -78,6 +94,7 @@ impl From<StoredConnection> for Connection {
             save_password: c.save_password,
             admin: c.admin,
             pinned: c.pinned,
+            group: c.group.filter(|group| !group.trim().is_empty()),
         }
     }
 }
@@ -114,38 +131,46 @@ pub fn state_dir() -> PathBuf {
     base.join("vento")
 }
 
-fn encode(connections: &[Connection]) -> io::Result<Vec<u8>> {
+fn encode(library: &Library) -> io::Result<Vec<u8>> {
     let store = StoreFile {
-        version: 1,
-        connections: connections.iter().map(StoredConnection::from).collect(),
+        version: 2,
+        groups: library.groups.clone(),
+        connections: library
+            .connections
+            .iter()
+            .map(StoredConnection::from)
+            .collect(),
     };
     serde_json::to_vec_pretty(&store).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
-fn decode(data: &[u8]) -> io::Result<Vec<Connection>> {
+fn decode(data: &[u8]) -> io::Result<Library> {
     let store: StoreFile =
         serde_json::from_slice(data).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    Ok(store
-        .connections
-        .into_iter()
-        .map(Connection::from)
-        .collect())
+    Ok(Library {
+        groups: store.groups,
+        connections: store
+            .connections
+            .into_iter()
+            .map(Connection::from)
+            .collect(),
+    })
 }
 
-pub fn load() -> io::Result<Vec<Connection>> {
+pub fn load() -> io::Result<Library> {
     let path = path();
     let data = match fs::read(&path) {
         Ok(data) => data,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Library::default()),
         Err(e) => return Err(e),
     };
     decode(&data)
 }
 
-pub fn save(connections: &[Connection]) -> io::Result<()> {
+pub fn save(library: &Library) -> io::Result<()> {
     let dir = data_dir();
     fs::create_dir_all(&dir)?;
-    let data = encode(connections)?;
+    let data = encode(library)?;
     let path = path();
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, data)?;
@@ -164,12 +189,12 @@ pub fn suggested_export_name() -> String {
 }
 
 /// Write the connection library to the chosen path.
-pub fn export_to(path: &Path, connections: &[Connection]) -> io::Result<()> {
-    fs::write(path, encode(connections)?)
+pub fn export_to(path: &Path, library: &Library) -> io::Result<()> {
+    fs::write(path, encode(library)?)
 }
 
 /// Read a connections file written by `export_to`.
-pub fn import(path: &Path) -> io::Result<Vec<Connection>> {
+pub fn import(path: &Path) -> io::Result<Library> {
     let data = fs::read(path)?;
     decode(&data)
 }
@@ -213,6 +238,7 @@ mod tests {
             save_password: true,
             admin: false,
             pinned: false,
+            group: None,
         }
     }
 
@@ -227,9 +253,14 @@ mod tests {
             connection(Protocol::Spice),
             connection(Protocol::RustDesk),
         ];
-        let decoded = decode(&encode(&connections).unwrap()).unwrap();
-        assert_eq!(decoded.len(), connections.len());
-        for (a, b) in connections.iter().zip(decoded.iter()) {
+        let library = Library {
+            groups: vec!["Home".into(), "Work".into()],
+            connections,
+        };
+        let decoded = decode(&encode(&library).unwrap()).unwrap();
+        assert_eq!(decoded.groups, library.groups);
+        assert_eq!(decoded.connections.len(), library.connections.len());
+        for (a, b) in library.connections.iter().zip(decoded.connections.iter()) {
             assert_eq!(a.protocol, b.protocol);
             assert_eq!(a.name, b.name);
             assert_eq!(a.host, b.host);
@@ -244,34 +275,61 @@ mod tests {
             {"name":"Old","host":"example.test","port":5900,"protocol":"vnc","username":""}
         ]}"#;
         let decoded = decode(data).unwrap();
-        assert_eq!(decoded.len(), 1);
-        assert_eq!(decoded[0].protocol, Protocol::VncRust);
+        assert_eq!(decoded.connections.len(), 1);
+        assert_eq!(decoded.connections[0].protocol, Protocol::VncRust);
+        assert!(decoded.groups.is_empty());
     }
 
     #[test]
     fn admin_survives_and_an_old_record_defaults_to_off() {
         let mut connection = connection(Protocol::RdpFreeRdp);
         connection.admin = true;
-        let decoded = decode(&encode(&[connection]).unwrap()).unwrap();
-        assert!(decoded[0].admin);
+        let library = Library {
+            groups: Vec::new(),
+            connections: vec![connection],
+        };
+        let decoded = decode(&encode(&library).unwrap()).unwrap();
+        assert!(decoded.connections[0].admin);
 
         let old = br#"{"version":1,"connections":[
             {"name":"Old","host":"example.test","port":3389,"protocol":"rdp","username":"user"}
         ]}"#;
-        assert!(!decode(old).unwrap()[0].admin);
+        assert!(!decode(old).unwrap().connections[0].admin);
     }
 
     #[test]
     fn pinned_survives_and_an_old_record_defaults_to_off() {
         let mut connection = connection(Protocol::VncTigerVnc);
         connection.pinned = true;
-        let decoded = decode(&encode(&[connection]).unwrap()).unwrap();
-        assert!(decoded[0].pinned);
+        let library = Library {
+            groups: Vec::new(),
+            connections: vec![connection],
+        };
+        let decoded = decode(&encode(&library).unwrap()).unwrap();
+        assert!(decoded.connections[0].pinned);
 
         let old = br#"{"version":1,"connections":[
             {"name":"Old","host":"example.test","port":5900,"protocol":"tigervnc","username":""}
         ]}"#;
-        assert!(!decode(old).unwrap()[0].pinned);
+        assert!(!decode(old).unwrap().connections[0].pinned);
+    }
+
+    #[test]
+    fn groups_survive_and_an_old_record_defaults_to_ungrouped() {
+        let mut connection = connection(Protocol::VncTigerVnc);
+        connection.group = Some("Guangzhou".into());
+        let library = Library {
+            groups: vec!["Guangzhou".into(), "Shenzhen".into()],
+            connections: vec![connection],
+        };
+        let decoded = decode(&encode(&library).unwrap()).unwrap();
+        assert_eq!(decoded.groups, vec!["Guangzhou", "Shenzhen"]);
+        assert_eq!(decoded.connections[0].group.as_deref(), Some("Guangzhou"));
+
+        let old = br#"{"version":1,"connections":[
+            {"name":"Old","host":"example.test","port":5900,"protocol":"tigervnc","username":""}
+        ]}"#;
+        assert!(decode(old).unwrap().connections[0].group.is_none());
     }
 
     #[test]
@@ -281,12 +339,19 @@ mod tests {
         let path = dir.join("connections.json");
         let mut connection = connection(Protocol::VncTigerVnc);
         connection.pinned = true;
-        export_to(&path, &[connection]).unwrap();
+        connection.group = Some("Home".into());
+        let library = Library {
+            groups: vec!["Home".into(), "Empty".into()],
+            connections: vec![connection],
+        };
+        export_to(&path, &library).unwrap();
 
         let imported = import(&path).unwrap();
-        assert_eq!(imported.len(), 1);
-        assert!(imported[0].pinned);
-        assert_eq!(imported[0].protocol, Protocol::VncTigerVnc);
+        assert_eq!(imported.connections.len(), 1);
+        assert!(imported.connections[0].pinned);
+        assert_eq!(imported.connections[0].group.as_deref(), Some("Home"));
+        assert_eq!(imported.connections[0].protocol, Protocol::VncTigerVnc);
+        assert_eq!(imported.groups, library.groups);
         fs::remove_dir_all(&dir).ok();
     }
 

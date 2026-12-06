@@ -66,6 +66,7 @@ pub struct TextInput {
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
     masked: bool,
+    clearable: bool,
 }
 
 impl TextInput {
@@ -87,7 +88,14 @@ impl TextInput {
             last_bounds: None,
             is_selecting: false,
             masked: false,
+            clearable: false,
         }
+    }
+
+    /// Show a clear button at the trailing edge while the field has content.
+    pub fn clearable(mut self, clearable: bool) -> Self {
+        self.clearable = clearable;
+        self
     }
 
     pub fn masked(mut self, masked: bool) -> Self {
@@ -666,6 +674,7 @@ impl Element for TextElement {
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus_handle.is_focused(window);
+        let show_clear = self.clearable && !self.content.is_empty();
         div()
             .key_context("TextInput")
             .track_focus(&self.focus_handle)
@@ -703,7 +712,41 @@ impl Render for TextInput {
             .text_size(px(12.5))
             .text_color(theme::text())
             .line_height(px(18.))
-            .child(TextElement { input: cx.entity() })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(TextElement { input: cx.entity() }),
+            )
+            .when(show_clear, |s| {
+                s.child(
+                    div()
+                        .id("text-input-clear")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .ml(px(6.))
+                        .size(px(17.))
+                        .rounded_full()
+                        .cursor(CursorStyle::PointingHand)
+                        .text_size(px(13.))
+                        .text_color(theme::text_tertiary())
+                        .hover(|s| {
+                            s.bg(theme::surface_hover())
+                                .text_color(theme::text_secondary())
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.set_content("", cx);
+                                window.focus(&this.focus_handle);
+                            }),
+                        )
+                        .child("×"),
+                )
+            })
     }
 }
 

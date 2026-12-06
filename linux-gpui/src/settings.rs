@@ -10,12 +10,14 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::store;
-use crate::theme::ThemeChoice;
+use crate::theme::{CardSize, ThemeChoice};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
     pub theme: ThemeChoice,
+    #[serde(default)]
+    pub card_size: CardSize,
     #[serde(default = "yes")]
     pub send_clipboard: bool,
     #[serde(default = "yes")]
@@ -32,6 +34,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: ThemeChoice::Auto,
+            card_size: CardSize::Comfortable,
             send_clipboard: true,
             receive_clipboard: true,
             grab_keyboard: true,
@@ -84,6 +87,7 @@ mod tests {
     fn old_settings_files_get_the_new_defaults() {
         let settings: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
         assert_eq!(settings.theme, ThemeChoice::Dark);
+        assert_eq!(settings.card_size, CardSize::Comfortable);
         assert!(settings.send_clipboard);
         assert!(settings.receive_clipboard);
         assert!(settings.grab_keyboard);
@@ -93,6 +97,7 @@ mod tests {
     fn settings_round_trip() {
         let settings = Settings {
             theme: ThemeChoice::Light,
+            card_size: CardSize::Large,
             send_clipboard: false,
             receive_clipboard: true,
             grab_keyboard: false,
@@ -100,6 +105,7 @@ mod tests {
         let data = serde_json::to_vec(&settings).unwrap();
         let decoded: Settings = serde_json::from_slice(&data).unwrap();
         assert_eq!(decoded.theme, settings.theme);
+        assert_eq!(decoded.card_size, settings.card_size);
         assert!(!decoded.send_clipboard);
         assert!(decoded.receive_clipboard);
         assert!(!decoded.grab_keyboard);

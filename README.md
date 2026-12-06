@@ -65,9 +65,9 @@ Available backends:
 | SPICE | SPICE |
 | RustDesk | Saved-connection type only; not wired up<br>仅保留连接类型，尚未接入 |
 
-The connection manager supports saved connections, Quick Connect, a right-click menu with Connect, Edit, Pin to top (or Unpin) and Delete, and per-connection clipboard and keyboard options. Pinned connections sort first and show a bookmark badge on their card. FreeRDP connections also have an Admin session switch (`/admin`), which attaches to the console session. Passwords can be saved with the connection; they are encrypted at rest. Settings > Data can import or export connections; both use the system file picker (XDG desktop portal).
+The connection manager supports saved connections grouped into sections, Quick Connect, a right-click menu with Connect, Edit, Pin to top (or Unpin) and Delete, and per-connection clipboard and keyboard options. Groups can be created, renamed and deleted from the Connections header and each group header; deleting a group leaves its machines saved under Ungrouped. The S/M/L card-size slider in the bottom-right is remembered in Settings. Pinned connections sort first and show a bookmark badge on their card. FreeRDP connections also have an Admin session switch (`/admin`), which attaches to the console session. Passwords can be saved with the connection; they are encrypted at rest. Settings > Data can import or export connections; both use the system file picker (XDG desktop portal).
 
-连接管理器支持保存连接、快速连接、Connect / Edit / Pin to top（或 Unpin）/ Delete 右键菜单，以及每个连接独立的剪贴板和键盘选项。置顶的连接排在最前，卡片上会显示书签角标。FreeRDP 连接另有 Admin session（`/admin`）开关，用于连接控制台会话。密码可以随连接保存，并以加密形式落盘。Settings > Data 可以导入或导出连接，两者都使用系统文件选择器（XDG desktop portal）。
+连接管理器支持保存连接、按分组分区显示、快速连接、Connect / Edit / Pin to top（或 Unpin）/ Delete 右键菜单，以及每个连接独立的剪贴板和键盘选项。分组可在 Connections 标题旁新建，并在每个分组标题上重命名或删除；删除分组不会删除机器，机器会回到 Ungrouped。右下角的 S/M/L 卡片尺寸滑杆会写入 Settings。置顶的连接排在最前，卡片上会显示书签角标。FreeRDP 连接另有 Admin session（`/admin`）开关，用于连接控制台会话。密码可以随连接保存，并以加密形式落盘。Settings > Data 可以导入或导出连接，两者都使用系统文件选择器（XDG desktop portal）。
 
 In a session, `Ctrl+I` toggles the information panel. The password prompt takes focus automatically; Enter submits and Escape cancels.
 
@@ -78,18 +78,18 @@ In a session, `Ctrl+I` toggles the information panel. The password prompt takes 
 | File / 文件 | Contents / 内容 |
 | --- | --- |
 | `~/.local/share/vento/connections.json` | Saved connections<br>保存的连接 |
-| `~/.local/share/vento/settings.json` | Theme choice and new-connection defaults<br>主题选择与新连接默认选项 |
+| `~/.local/share/vento/settings.json` | Theme choice, card size and new-connection defaults<br>主题选择、卡片尺寸与新连接默认选项 |
 | `~/.local/share/vento/secrets.json` | AES-256-GCM encrypted passwords<br>AES-256-GCM 加密密码 |
 | `~/.local/share/vento/password.key` | Local encryption key, mode 0600<br>本地加密密钥，权限 0600 |
 | `~/.local/state/vento/` | Backend session state, including known hosts<br>后端会话状态，包括 known hosts |
 
-`connections.json` records each connection's protocol, address, username, clipboard options, keyboard-grab option, pinned flag and whether its password is saved. Last-used remains a runtime-only field and is not persisted.
+`connections.json` records each connection's protocol, address, username, group, clipboard options, keyboard-grab option, pinned flag and whether its password is saved. It also stores the ordered group list, including empty groups. Last-used remains a runtime-only field and is not persisted.
 
-`connections.json` 记录每个连接的协议、地址、用户名、剪贴板选项、键盘抓取选项、置顶标记，以及是否保存密码。最近使用时间仍属于运行时字段，不会落盘。
+`connections.json` 记录每个连接的协议、地址、用户名、分组、剪贴板选项、键盘抓取选项、置顶标记，以及是否保存密码；文件同时保存分组顺序，包括空分组。最近使用时间仍属于运行时字段，不会落盘。
 
-Exporting from Settings > Data writes the same versioned JSON schema as `connections.json` to the chosen path; passwords are never included. Import merges by protocol, host and port, skips entries that already exist, and restores the pinned flag on imported connections.
+Exporting from Settings > Data writes the same versioned JSON schema as `connections.json` to the chosen path, including the group list; passwords are never included. Import merges by protocol, host and port, skips entries that already exist, adds groups by name, and restores the pinned flag and group of imported connections.
 
-从 Settings > Data 导出的文件使用与 `connections.json` 相同的带版本号 JSON 结构，写入所选路径，且绝不包含密码。导入按协议、主机和端口合并，跳过已存在的条目，并恢复导入连接的置顶标记。
+从 Settings > Data 导出的文件使用与 `connections.json` 相同的带版本号 JSON 结构，写入所选路径，并包含分组列表；绝不包含密码。导入按协议、主机和端口合并，跳过已存在的条目，按名称合并分组，并恢复导入连接的置顶标记与分组。
 
 Passwords are stored separately from the connection list. `password.key` is generated locally on first use and is never included in the repository or package. Removing the key makes previously saved passwords undecryptable; the client then asks for the password again.
 

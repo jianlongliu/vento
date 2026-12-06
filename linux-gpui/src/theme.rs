@@ -439,6 +439,53 @@ pub const SIDEBAR_WIDTH: Pixels = px(236.);
 pub const CONTENT_PADDING: Pixels = px(24.);
 pub const CARD_WIDTH: Pixels = px(268.);
 
+/// Card density for the connection grid. The manager exposes these as a
+/// three-stop slider and persists the choice in `settings.json`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardSize {
+    Compact,
+    #[default]
+    Comfortable,
+    Large,
+}
+
+impl CardSize {
+    pub const ALL: [CardSize; 3] = [CardSize::Compact, CardSize::Comfortable, CardSize::Large];
+
+    pub fn index(self) -> usize {
+        match self {
+            CardSize::Compact => 0,
+            CardSize::Comfortable => 1,
+            CardSize::Large => 2,
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            CardSize::Compact => "S",
+            CardSize::Comfortable => "M",
+            CardSize::Large => "L",
+        }
+    }
+
+    pub fn width(self) -> Pixels {
+        match self {
+            CardSize::Compact => px(176.),
+            CardSize::Comfortable => px(204.),
+            CardSize::Large => CARD_WIDTH,
+        }
+    }
+
+    pub fn preview_height(self) -> Pixels {
+        match self {
+            CardSize::Compact => px(64.),
+            CardSize::Comfortable => px(76.),
+            CardSize::Large => px(104.),
+        }
+    }
+}
+
 pub const WEIGHT_REGULAR: FontWeight = FontWeight::NORMAL;
 pub const WEIGHT_MEDIUM: FontWeight = FontWeight::MEDIUM;
 pub const WEIGHT_SEMIBOLD: FontWeight = FontWeight::SEMIBOLD;

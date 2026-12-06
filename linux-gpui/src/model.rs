@@ -148,7 +148,7 @@ pub fn parse_address(input: &str) -> Result<(String, u16), String> {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Connection {
     pub name: String,
     pub host: String,
@@ -165,6 +165,8 @@ pub struct Connection {
     pub admin: bool,
     /// Pinned connections sort ahead of the rest.
     pub pinned: bool,
+    /// Optional group shown as a section in the manager.
+    pub group: Option<String>,
 }
 
 impl Connection {
@@ -189,6 +191,7 @@ pub fn sample_connections() -> Vec<Connection> {
             save_password: true,
             admin: false,
             pinned: false,
+            group: Some("Home".into()),
         },
         Connection {
             name: "Mac mini".into(),
@@ -204,6 +207,7 @@ pub fn sample_connections() -> Vec<Connection> {
             save_password: true,
             admin: false,
             pinned: false,
+            group: Some("Home".into()),
         },
         Connection {
             name: "Windows Workstation".into(),
@@ -219,6 +223,7 @@ pub fn sample_connections() -> Vec<Connection> {
             save_password: true,
             admin: false,
             pinned: false,
+            group: Some("Work".into()),
         },
         Connection {
             name: "Proxmox — Build VM".into(),
@@ -234,6 +239,7 @@ pub fn sample_connections() -> Vec<Connection> {
             save_password: true,
             admin: false,
             pinned: false,
+            group: Some("Work".into()),
         },
     ]
 }

@@ -12,8 +12,8 @@
 use crate::about;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, PathPromptOptions,
-    ScrollHandle, SharedString, Window, div, px, relative, rgba, svg,
+    AnyElement, Context, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    PathPromptOptions, ScrollHandle, SharedString, Window, div, px, relative, rgba, svg,
 };
 
 use crate::model::{Connection, Protocol};
@@ -25,8 +25,11 @@ use crate::theme;
 
 pub struct VentoxApp {
     connections: Vec<Connection>,
+    /// Group names in display order. Empty groups are kept here.
+    groups: Vec<String>,
     selected: Option<usize>,
     editor: Option<EditorState>,
+    group_editor: Option<GroupEditor>,
     query_input: gpui::Entity<TextInput>,
     query: String,
     notice: Option<String>,
@@ -60,6 +63,7 @@ struct EditorState {
     port: gpui::Entity<TextInput>,
     username: gpui::Entity<TextInput>,
     password: gpui::Entity<TextInput>,
+    group: Option<String>,
     send_clipboard: bool,
     receive_clipboard: bool,
     grab_keyboard: bool,
@@ -69,9 +73,16 @@ struct EditorState {
     scroll: ScrollHandle,
 }
 
+#[derive(Clone)]
+struct GroupEditor {
+    existing: Option<String>,
+    name: gpui::Entity<TextInput>,
+    notice: Option<String>,
+}
+
 impl VentoxApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let query_input = cx.new(|cx| TextInput::new("Search connections", "", cx));
+        let query_input = cx.new(|cx| TextInput::new("Search connections", "", cx).clearable(true));
         cx.observe(&query_input, |this, input, cx| {
             this.query = input.read(cx).content();
             cx.notify();
@@ -80,21 +91,31 @@ impl VentoxApp {
 
         let demo = std::env::var_os("VENTOX_DEMO").is_some()
             || std::env::var_os("VENTOX_PREVIEW_EDITOR").is_some();
-        let connections = if demo {
-            crate::model::sample_connections()
+        let library = if demo {
+            store::Library {
+                groups: vec!["Home".into(), "Work".into()],
+                connections: crate::model::sample_connections(),
+            }
         } else {
             match store::load() {
-                Ok(connections) => connections,
+                Ok(library) => library,
                 Err(e) => {
                     log::warn!("could not read {}: {e}", store::path().display());
-                    Vec::new()
+                    store::Library::default()
                 }
             }
         };
+        let store::Library {
+            mut groups,
+            mut connections,
+        } = library;
+        normalize_groups(&mut groups, &mut connections);
         let mut app = Self {
             connections,
+            groups,
             selected: None,
             editor: None,
+            group_editor: None,
             query_input,
             query: String::new(),
             notice: None,
@@ -129,6 +150,7 @@ impl VentoxApp {
                 "192.168.1.20",
                 5900,
                 "alex",
+                Some("Home".into()),
                 true,
                 true,
                 true,
@@ -148,6 +170,7 @@ impl VentoxApp {
         host: &str,
         port: u16,
         username: &str,
+        group: Option<String>,
         send_clipboard: bool,
         receive_clipboard: bool,
         grab_keyboard: bool,
@@ -184,6 +207,7 @@ impl VentoxApp {
             },
             password: cx
                 .new(move |cx| TextInput::new("Password", cached_password, cx).masked(true)),
+            group,
             send_clipboard,
             receive_clipboard,
             grab_keyboard,
@@ -230,14 +254,14 @@ impl VentoxApp {
         };
         window.focus(&handles[next]);
         if let Some(editor) = &self.editor {
-            // The body children are PROTOCOL, NAME/USERNAME, ADDRESS/PORT,
-            // PASSWORD and OPTIONS. Scroll the matching group into view so a
-            // focused field cannot hide behind the fixed footer on a short
-            // window.
+            // The body children are PROTOCOL, GROUP, NAME/USERNAME,
+            // ADDRESS/PORT, PASSWORD and OPTIONS. Scroll the matching group
+            // into view so a focused field cannot hide behind the fixed
+            // footer on a short window.
             let item = match next {
-                0 | 1 => 1,
-                2 | 3 => 2,
-                _ => 3,
+                0 | 1 => 2,
+                2 | 3 => 3,
+                _ => 4,
             };
             editor.scroll.scroll_to_item(item);
         }
@@ -251,7 +275,12 @@ impl VentoxApp {
             .map(|editor| editor.name.read(cx).handle())
     }
 
-    fn open_new_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_new_editor(
+        &mut self,
+        group: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let editor = self.make_editor(
             cx,
             None,
@@ -260,6 +289,7 @@ impl VentoxApp {
             "",
             5900,
             "",
+            group,
             self.settings.send_clipboard,
             self.settings.receive_clipboard,
             self.settings.grab_keyboard,
@@ -283,6 +313,7 @@ impl VentoxApp {
             &c.host,
             c.port,
             &c.username,
+            c.group.clone(),
             c.send_clipboard,
             c.receive_clipboard,
             c.grab_keyboard,
@@ -343,7 +374,16 @@ impl VentoxApp {
             save_password: editor.save_password,
             admin: editor.admin,
             pinned,
+            group: editor.group.filter(|group| !group.trim().is_empty()),
         };
+        if let Some(group) = &connection.group
+            && !self
+                .groups
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(group))
+        {
+            self.groups.push(group.clone());
+        }
         // Saving a connection keeps its password for this run, and, when
         // asked to, across runs in the encrypted secrets file.
         let password = editor.password.read(cx).content();
@@ -375,11 +415,7 @@ impl VentoxApp {
             }
         };
         self.selected = Some(index);
-        if self.persist
-            && let Err(e) = store::save(&self.connections)
-        {
-            log::warn!("could not write {}: {e}", store::path().display());
-        }
+        self.save_library();
         Some(connection)
     }
 
@@ -434,16 +470,16 @@ impl VentoxApp {
         }
         let suggested = store::suggested_export_name();
         let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
-        let connections = self.connections.clone();
+        let library = self.library();
+        let connection_count = library.connections.len();
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(Ok(Some(path))) => {
-                        this.notice = Some(match store::export_to(&path, &connections) {
+                        this.notice = Some(match store::export_to(&path, &library) {
                             Ok(()) => format!(
-                                "Exported {} connection(s) to {}",
-                                connections.len(),
+                                "Exported {connection_count} connection(s) to {}",
                                 path.display()
                             ),
                             Err(error) => format!("Export failed: {error}"),
@@ -488,8 +524,41 @@ impl VentoxApp {
     fn import_from_path(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
         match store::import(path) {
             Ok(imported) => {
+                let store::Library {
+                    groups: imported_groups,
+                    connections: imported_connections,
+                } = imported;
+                for group in imported_groups {
+                    let group = group.trim();
+                    if !group.is_empty()
+                        && !is_reserved_group_name(group)
+                        && !self
+                            .groups
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(group))
+                    {
+                        self.groups.push(group.to_string());
+                    }
+                }
                 let (mut added, mut skipped) = (0usize, 0usize);
-                for connection in imported {
+                for mut connection in imported_connections {
+                    connection.group = connection
+                        .group
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|group| !group.is_empty() && !is_reserved_group_name(group))
+                        .map(str::to_string);
+                    if let Some(group) = connection.group.clone() {
+                        match self
+                            .groups
+                            .iter()
+                            .find(|existing| existing.eq_ignore_ascii_case(&group))
+                            .cloned()
+                        {
+                            Some(existing) => connection.group = Some(existing),
+                            None => self.groups.push(group),
+                        }
+                    }
                     let duplicate = self.connections.iter().any(|existing| {
                         existing.protocol == connection.protocol
                             && existing.host == connection.host
@@ -502,11 +571,7 @@ impl VentoxApp {
                         added += 1;
                     }
                 }
-                if self.persist
-                    && let Err(error) = store::save(&self.connections)
-                {
-                    log::warn!("could not write {}: {error}", store::path().display());
-                }
+                self.save_library();
                 self.notice = Some(format!(
                     "Imported {added} connection(s); {skipped} duplicate(s) skipped."
                 ));
@@ -569,6 +634,7 @@ impl VentoxApp {
                     save_password: false,
                     admin: false,
                     pinned: false,
+                    group: None,
                 };
                 let password = quick.password.read(cx).content();
                 self.quick_connect = None;
@@ -594,11 +660,7 @@ impl VentoxApp {
             self.connections.remove(index);
         }
         self.selected = None;
-        if self.persist
-            && let Err(e) = store::save(&self.connections)
-        {
-            log::warn!("could not write {}: {e}", store::path().display());
-        }
+        self.save_library();
         cx.notify();
     }
 
@@ -608,10 +670,109 @@ impl VentoxApp {
             return;
         };
         connection.pinned = !connection.pinned;
+        self.save_library();
+        cx.notify();
+    }
+
+    fn open_group_editor(
+        &mut self,
+        existing: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let initial = existing.clone().unwrap_or_default();
+        let name = cx.new(|cx| TextInput::new("Group name", initial, cx));
+        window.focus(&name.read(cx).handle());
+        self.group_editor = Some(GroupEditor {
+            existing,
+            name,
+            notice: None,
+        });
+        cx.notify();
+    }
+
+    fn close_group_editor(&mut self, cx: &mut Context<Self>) {
+        self.group_editor = None;
+        cx.notify();
+    }
+
+    fn commit_group_editor(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.group_editor.clone() else {
+            return;
+        };
+        let name = editor.name.read(cx).content().trim().to_string();
+        if name.is_empty() {
+            if let Some(group_editor) = &mut self.group_editor {
+                group_editor.notice = Some("Enter a group name.".into());
+            }
+            cx.notify();
+            return;
+        }
+        if is_reserved_group_name(&name) {
+            if let Some(group_editor) = &mut self.group_editor {
+                group_editor.notice =
+                    Some("“Ungrouped” is reserved for machines without a group.".into());
+            }
+            cx.notify();
+            return;
+        }
+        let duplicate = self.groups.iter().any(|group| {
+            group.eq_ignore_ascii_case(&name) && editor.existing.as_deref() != Some(group.as_str())
+        });
+        if duplicate {
+            if let Some(group_editor) = &mut self.group_editor {
+                group_editor.notice = Some(format!("“{name}” already exists."));
+            }
+            cx.notify();
+            return;
+        }
+
+        match editor.existing.as_deref() {
+            Some(old) => {
+                if let Some(group) = self.groups.iter_mut().find(|group| group.as_str() == old) {
+                    *group = name.clone();
+                }
+                for connection in &mut self.connections {
+                    if connection.group.as_deref() == Some(old) {
+                        connection.group = Some(name.clone());
+                    }
+                }
+            }
+            None => {
+                self.groups.push(name);
+                // A new group may be empty, and empty groups are hidden while
+                // a search is active. Clear the search so the new section is
+                // visible immediately.
+                self.query_input
+                    .update(cx, |input, cx| input.set_content("", cx));
+                self.query.clear();
+            }
+        }
+        self.group_editor = None;
+        self.save_library();
+        cx.notify();
+    }
+
+    fn delete_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        self.groups.retain(|existing| existing != group);
+        for connection in &mut self.connections {
+            if connection.group.as_deref() == Some(group) {
+                connection.group = None;
+            }
+        }
+        self.save_library();
+        cx.notify();
+    }
+
+    fn set_card_size(&mut self, size: theme::CardSize, cx: &mut Context<Self>) {
+        if self.settings.card_size == size {
+            return;
+        }
+        self.settings.card_size = size;
         if self.persist
-            && let Err(e) = store::save(&self.connections)
+            && let Err(e) = settings::save(&self.settings)
         {
-            log::warn!("could not write {}: {e}", store::path().display());
+            log::warn!("could not write {}: {e}", settings::path().display());
         }
         cx.notify();
     }
@@ -646,12 +807,23 @@ impl VentoxApp {
         }
         self.notice = None;
         self.editor = None;
+        self.save_library();
+        cx.notify();
+    }
+
+    fn library(&self) -> store::Library {
+        store::Library {
+            groups: self.groups.clone(),
+            connections: self.connections.clone(),
+        }
+    }
+
+    fn save_library(&self) {
         if self.persist
-            && let Err(e) = store::save(&self.connections)
+            && let Err(e) = store::save(&self.library())
         {
             log::warn!("could not write {}: {e}", store::path().display());
         }
-        cx.notify();
     }
 
     fn filtered_indices(&self, connections: &[Connection]) -> Vec<usize> {
@@ -664,6 +836,9 @@ impl VentoxApp {
                     || c.name.to_lowercase().contains(&query)
                     || c.host.to_lowercase().contains(&query)
                     || c.protocol.label().to_lowercase().contains(&query)
+                    || c.group
+                        .as_ref()
+                        .is_some_and(|group| group.to_lowercase().contains(&query))
             })
             .map(|(i, _)| i)
             .collect();
@@ -702,6 +877,11 @@ impl Render for VentoxApp {
                 self.quick_connect
                     .clone()
                     .map(|quick| self.quick_connect_overlay(quick, cx)),
+            )
+            .children(
+                self.group_editor
+                    .clone()
+                    .map(|group| self.group_editor_overlay(group, cx)),
             )
             .children(self.settings_open.then(|| {
                 let dark = theme::window_dark(window.appearance());
@@ -904,7 +1084,11 @@ impl VentoxApp {
         filtered: &[usize],
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let searching = !self.query.trim().is_empty();
+        let card_size = self.settings.card_size;
+        let has_groups = !self.groups.is_empty();
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -926,9 +1110,16 @@ impl VentoxApp {
                             .gap(px(4.))
                             .child(
                                 div()
-                                    .text_size(theme::TEXT_LARGE_TITLE)
-                                    .font_weight(theme::WEIGHT_SEMIBOLD)
-                                    .child("Connections"),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .child(
+                                        div()
+                                            .text_size(theme::TEXT_LARGE_TITLE)
+                                            .font_weight(theme::WEIGHT_SEMIBOLD)
+                                            .child("Connections"),
+                                    )
+                                    .child(new_group_button(cx)),
                             )
                             .child(
                                 div()
@@ -953,22 +1144,68 @@ impl VentoxApp {
                     .flex_1()
                     .overflow_y_scroll()
                     .px(theme::CONTENT_PADDING)
-                    .pb(theme::CONTENT_PADDING)
-                    .child(if filtered.is_empty() {
-                        empty_state(!self.query.trim().is_empty(), cx)
-                    } else {
-                        let cards: Vec<AnyElement> = filtered
-                            .iter()
-                            .map(|&i| connection_card(connections, i, cx).into_any_element())
-                            .collect();
+                    .pb(px(84.))
+                    .child(if filtered.is_empty() && (!has_groups || searching) {
+                        empty_state(searching, cx)
+                    } else if has_groups {
+                        let sections =
+                            self.group_sections(connections, filtered, card_size, searching, cx);
                         div()
                             .flex()
-                            .flex_wrap()
-                            .gap(px(16.))
-                            .children(cards)
+                            .flex_col()
+                            .gap(px(26.))
+                            .children(sections)
                             .into_any_element()
+                    } else {
+                        card_grid(connections, filtered, card_size, cx)
                     }),
             )
+            .child(card_size_control(card_size, cx))
+    }
+
+    fn group_sections(
+        &self,
+        connections: &[Connection],
+        filtered: &[usize],
+        card_size: theme::CardSize,
+        searching: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut sections = Vec::new();
+        for (group_index, group) in self.groups.iter().enumerate() {
+            let members: Vec<usize> = filtered
+                .iter()
+                .copied()
+                .filter(|&index| connections[index].group.as_deref() == Some(group.as_str()))
+                .collect();
+            if searching && members.is_empty() {
+                continue;
+            }
+            sections.push(group_section(
+                connections,
+                &members,
+                Some(group.clone()),
+                group_index,
+                card_size,
+                cx,
+            ));
+        }
+        let ungrouped: Vec<usize> = filtered
+            .iter()
+            .copied()
+            .filter(|&index| connections[index].group.is_none())
+            .collect();
+        if !ungrouped.is_empty() {
+            sections.push(group_section(
+                connections,
+                &ungrouped,
+                None,
+                self.groups.len(),
+                card_size,
+                cx,
+            ));
+        }
+        sections
     }
 
     fn context_menu_overlay(
@@ -1240,6 +1477,126 @@ impl VentoxApp {
                                     )
                                     .child("Connect"),
                             ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn group_editor_overlay(&self, editor: GroupEditor, cx: &mut Context<Self>) -> AnyElement {
+        let is_new = editor.existing.is_none();
+        div()
+            .id("group-scrim")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::overlay_scrim())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_group_editor(cx)),
+            )
+            .child(
+                div()
+                    .id("group-sheet")
+                    .occlude()
+                    .flex()
+                    .flex_col()
+                    .w(px(430.))
+                    .rounded_xl()
+                    .overflow_hidden()
+                    .bg(theme::surface_raised())
+                    .border_1()
+                    .border_color(theme::border_strong())
+                    .shadow_lg()
+                    .on_click(|_, _, _| {})
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        match event.keystroke.key.as_str() {
+                            "enter" | "return" => this.commit_group_editor(cx),
+                            "escape" => this.close_group_editor(cx),
+                            _ => {}
+                        }
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .justify_between()
+                            .px(px(24.))
+                            .pt(px(22.))
+                            .pb(px(16.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.))
+                                    .child(
+                                        div()
+                                            .text_size(theme::TEXT_MODAL_TITLE)
+                                            .font_weight(theme::WEIGHT_SEMIBOLD)
+                                            .child(if is_new {
+                                                "New group"
+                                            } else {
+                                                "Rename group"
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(theme::TEXT_SMALL)
+                                            .text_color(theme::text_tertiary())
+                                            .child(if is_new {
+                                                "Group machines by place or purpose."
+                                            } else {
+                                                "Connections in this group move with it."
+                                            }),
+                                    ),
+                            )
+                            .child(group_close_button(cx)),
+                    )
+                    .children(editor.notice.as_ref().map(|notice| {
+                        div()
+                            .mx(px(22.))
+                            .mb(px(4.))
+                            .px(px(12.))
+                            .py(px(8.))
+                            .rounded_md()
+                            .bg(theme::fade(theme::red(), 0.12))
+                            .text_size(theme::TEXT_SMALL)
+                            .text_color(theme::red())
+                            .child(notice.clone())
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .px(px(24.))
+                            .pb(px(18.))
+                            .child(field("GROUP NAME", editor.name.clone()))
+                            .child(
+                                div()
+                                    .text_size(theme::TEXT_MICRO)
+                                    .text_color(theme::text_tertiary())
+                                    .child("Use a location or a purpose, such as Guangzhou or Build lab."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(8.))
+                            .px(px(24.))
+                            .py(px(14.))
+                            .child(group_cancel_button(cx))
+                            .child(group_submit_button(
+                                if is_new {
+                                    "Create group"
+                                } else {
+                                    "Save name"
+                                },
+                                cx,
+                            )),
                     ),
             )
             .into_any_element()
@@ -1665,6 +2022,26 @@ impl VentoxApp {
                             .overflow_y_scroll()
                             .track_scroll(&editor.scroll)
                             .child(field("PROTOCOL", protocol_picker(editor.protocol, cx)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.))
+                                    .child(section_label("GROUP"))
+                                    .child(group_picker(
+                                        editor.group.as_deref(),
+                                        &self.groups,
+                                        cx,
+                                    ))
+                                    .when(self.groups.is_empty(), |s| {
+                                        s.child(
+                                            div()
+                                                .text_size(theme::TEXT_MICRO)
+                                                .text_color(theme::text_tertiary())
+                                                .child("Create a group from the Connections page to assign one."),
+                                        )
+                                    }),
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -2147,6 +2524,446 @@ fn connection_summary(saved: usize) -> String {
     }
 }
 
+fn is_reserved_group_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("Ungrouped")
+}
+
+fn normalize_groups(groups: &mut Vec<String>, connections: &mut [Connection]) {
+    let mut normalized: Vec<String> = Vec::new();
+    for group in groups.drain(..) {
+        let group = group.trim();
+        if group.is_empty()
+            || is_reserved_group_name(group)
+            || normalized
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(group))
+        {
+            continue;
+        }
+        normalized.push(group.to_string());
+    }
+    for connection in connections {
+        let group = connection
+            .group
+            .as_deref()
+            .map(str::trim)
+            .filter(|group| !group.is_empty() && !is_reserved_group_name(group))
+            .map(str::to_string);
+        let Some(group) = group else {
+            connection.group = None;
+            continue;
+        };
+        if let Some(existing) = normalized
+            .iter()
+            .find(|existing| existing.eq_ignore_ascii_case(&group))
+        {
+            connection.group = Some(existing.clone());
+        } else {
+            normalized.push(group.clone());
+            connection.group = Some(group);
+        }
+    }
+    *groups = normalized;
+}
+
+fn new_group_button(cx: &mut Context<VentoxApp>) -> AnyElement {
+    div()
+        .id("new-group")
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .h(px(24.))
+        .px(px(8.))
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::surface_hover()))
+        .text_size(theme::TEXT_MICRO)
+        .font_weight(theme::WEIGHT_MEDIUM)
+        .text_color(theme::text_tertiary())
+        .on_click(cx.listener(|this, _, window, cx| this.open_group_editor(None, window, cx)))
+        .child(div().text_size(px(12.)).child("+"))
+        .child("New group")
+        .into_any_element()
+}
+
+#[derive(Clone, Copy)]
+enum GroupAction {
+    AddMachine,
+    Rename,
+    Delete,
+}
+
+fn group_action_button(
+    kind: GroupAction,
+    group_index: usize,
+    group: Option<String>,
+    cx: &mut Context<VentoxApp>,
+) -> AnyElement {
+    let (label, danger) = match kind {
+        GroupAction::AddMachine => ("+", false),
+        GroupAction::Rename => ("✎", false),
+        GroupAction::Delete => ("✕", true),
+    };
+    div()
+        .id(("group-action", group_index * 3 + kind as usize))
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(22.))
+        .rounded_md()
+        .cursor_pointer()
+        .text_size(px(12.))
+        .text_color(theme::text_tertiary())
+        .hover(move |s| {
+            if danger {
+                s.bg(theme::fade(theme::red(), 0.12))
+                    .text_color(theme::red())
+            } else {
+                s.bg(theme::surface_hover()).text_color(theme::text())
+            }
+        })
+        .on_click(cx.listener(move |this, _, window, cx| match kind {
+            GroupAction::AddMachine => this.open_new_editor(group.clone(), window, cx),
+            GroupAction::Rename => this.open_group_editor(group.clone(), window, cx),
+            GroupAction::Delete => {
+                if let Some(group) = group.as_deref() {
+                    this.delete_group(group, cx);
+                }
+            }
+        }))
+        .child(label)
+        .into_any_element()
+}
+
+fn group_section(
+    connections: &[Connection],
+    members: &[usize],
+    group: Option<String>,
+    group_index: usize,
+    card_size: theme::CardSize,
+    cx: &mut Context<VentoxApp>,
+) -> AnyElement {
+    let group_name = group.clone().unwrap_or_else(|| "Ungrouped".into());
+    let mut header = div()
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .pb(px(10.))
+        .child(
+            div()
+                .max_w(px(320.))
+                .truncate()
+                .text_size(theme::TEXT_BODY)
+                .font_weight(theme::WEIGHT_SEMIBOLD)
+                .text_color(theme::text())
+                .child(group_name),
+        )
+        .child(
+            div()
+                .text_size(theme::TEXT_MICRO)
+                .text_color(theme::text_tertiary())
+                .child(members.len().to_string()),
+        )
+        .child(div().flex_1().h(px(1.)).bg(theme::border_soft()))
+        .child(group_action_button(
+            GroupAction::AddMachine,
+            group_index,
+            group.clone(),
+            cx,
+        ));
+    if group.is_some() {
+        header = header
+            .child(group_action_button(
+                GroupAction::Rename,
+                group_index,
+                group.clone(),
+                cx,
+            ))
+            .child(group_action_button(
+                GroupAction::Delete,
+                group_index,
+                group,
+                cx,
+            ));
+    }
+
+    let body = if members.is_empty() {
+        div()
+            .text_size(theme::TEXT_SMALL)
+            .text_color(theme::text_tertiary())
+            .child("No machines in this group yet. Use + to add one.")
+            .into_any_element()
+    } else {
+        card_grid(connections, members, card_size, cx)
+    };
+
+    div()
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(body)
+        .into_any_element()
+}
+
+fn card_grid(
+    connections: &[Connection],
+    indices: &[usize],
+    card_size: theme::CardSize,
+    cx: &mut Context<VentoxApp>,
+) -> AnyElement {
+    let cards: Vec<AnyElement> = indices
+        .iter()
+        .map(|&index| connection_card(connections, index, card_size, cx).into_any_element())
+        .collect();
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(16.))
+        .children(cards)
+        .into_any_element()
+}
+
+fn card_size_control(card_size: theme::CardSize, cx: &mut Context<VentoxApp>) -> AnyElement {
+    let active = card_size.index();
+    let mut labels = Vec::new();
+    let mut dots = Vec::new();
+    for (index, size) in theme::CardSize::ALL.into_iter().enumerate() {
+        let center = 7.0 + index as f32 * 45.0;
+        labels.push(
+            div()
+                .absolute()
+                .left(px(center - 7.0))
+                .w(px(14.))
+                .text_center()
+                .text_size(px(9.))
+                .font_weight(theme::WEIGHT_SEMIBOLD)
+                .text_color(if index == active {
+                    theme::accent()
+                } else {
+                    theme::text_tertiary()
+                })
+                .child(size.short_label())
+                .into_any_element(),
+        );
+        dots.push(
+            div()
+                .absolute()
+                .left(px(center - 2.0))
+                .top(px(7.))
+                .size(px(4.))
+                .rounded_full()
+                .bg(theme::text_tertiary())
+                .into_any_element(),
+        );
+    }
+
+    let thumb_center = 7.0 + active as f32 * 45.0;
+    let mut track = div()
+        .relative()
+        .h(px(18.))
+        .w(px(105.))
+        .child(
+            div()
+                .absolute()
+                .left(px(7.))
+                .right(px(8.))
+                .top(px(8.))
+                .h(px(2.))
+                .rounded_full()
+                .bg(theme::surface_active()),
+        )
+        .children(dots)
+        .child(
+            div()
+                .absolute()
+                .left(px(thumb_center - 7.0))
+                .top(px(2.))
+                .size(px(14.))
+                .rounded_full()
+                .bg(theme::accent())
+                .border_1()
+                .border_color(theme::surface_raised()),
+        );
+    for (index, size) in theme::CardSize::ALL.into_iter().enumerate() {
+        track = track.child(
+            div()
+                .id(("card-size-zone", index))
+                .absolute()
+                .left(px(index as f32 * 35.0))
+                .top(px(0.))
+                .w(px(35.))
+                .h_full()
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| this.set_card_size(size, cx)),
+                )
+                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                    if event.dragging() {
+                        this.set_card_size(size, cx);
+                    }
+                })),
+        );
+    }
+
+    div()
+        .absolute()
+        .right(px(24.))
+        .bottom(px(22.))
+        .occlude()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .h(px(40.))
+        .px(px(12.))
+        .rounded_full()
+        .bg(theme::surface_raised())
+        .border_1()
+        .border_color(theme::border_strong())
+        .shadow_lg()
+        .child(
+            div()
+                .text_size(px(9.5))
+                .font_weight(theme::WEIGHT_SEMIBOLD)
+                .text_color(theme::text_tertiary())
+                .child("CARD SIZE"),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .w(px(105.))
+                .child(div().relative().h(px(12.)).w(px(105.)).children(labels))
+                .child(track),
+        )
+        .into_any_element()
+}
+
+fn group_close_button(cx: &mut Context<VentoxApp>) -> AnyElement {
+    div()
+        .id("group-close")
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(26.))
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::surface_hover()))
+        .text_size(theme::TEXT_BODY)
+        .text_color(theme::text_secondary())
+        .on_click(cx.listener(|this, _, _, cx| this.close_group_editor(cx)))
+        .child("✕")
+        .into_any_element()
+}
+
+fn group_cancel_button(cx: &mut Context<VentoxApp>) -> AnyElement {
+    div()
+        .id("group-cancel")
+        .flex()
+        .items_center()
+        .h(px(32.))
+        .px(px(14.))
+        .rounded_lg()
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::surface_hover()))
+        .text_size(theme::TEXT_CONTROL)
+        .text_color(theme::text_secondary())
+        .on_click(cx.listener(|this, _, _, cx| this.close_group_editor(cx)))
+        .child("Cancel")
+        .into_any_element()
+}
+
+fn group_submit_button(label: &'static str, cx: &mut Context<VentoxApp>) -> AnyElement {
+    div()
+        .id("group-submit")
+        .flex()
+        .items_center()
+        .h(px(32.))
+        .px(px(14.))
+        .rounded_lg()
+        .bg(theme::accent())
+        .hover(|s| s.bg(theme::accent_hover()))
+        .cursor_pointer()
+        .text_size(theme::TEXT_CONTROL)
+        .font_weight(theme::WEIGHT_SEMIBOLD)
+        .text_color(theme::accent_text())
+        .on_click(cx.listener(|this, _, _, cx| this.commit_group_editor(cx)))
+        .child(label)
+        .into_any_element()
+}
+
+fn group_picker(
+    selected: Option<&str>,
+    groups: &[String],
+    cx: &mut Context<VentoxApp>,
+) -> AnyElement {
+    let mut row = div().flex().flex_wrap().gap(px(6.)).child(group_option(
+        "No group",
+        selected.is_none(),
+        None,
+        0,
+        cx,
+    ));
+    for (index, group) in groups.iter().enumerate() {
+        row = row.child(group_option(
+            group.as_str(),
+            selected == Some(group.as_str()),
+            Some(group.clone()),
+            index + 1,
+            cx,
+        ));
+    }
+    row.into_any_element()
+}
+
+fn group_option(
+    label: &str,
+    active: bool,
+    value: Option<String>,
+    option_index: usize,
+    cx: &mut Context<VentoxApp>,
+) -> AnyElement {
+    div()
+        .id(("group-option", option_index))
+        .px(px(9.))
+        .py(px(4.))
+        .max_w(px(220.))
+        .rounded_md()
+        .cursor_pointer()
+        .bg(if active {
+            theme::fade(theme::accent(), 0.10)
+        } else {
+            theme::surface()
+        })
+        .border_1()
+        .border_color(if active {
+            theme::fade(theme::accent(), 0.65)
+        } else {
+            theme::border()
+        })
+        .hover(|s| s.bg(theme::surface_hover()))
+        .text_size(theme::TEXT_SMALL)
+        .font_weight(if active {
+            theme::WEIGHT_SEMIBOLD
+        } else {
+            theme::WEIGHT_REGULAR
+        })
+        .text_color(if active {
+            theme::accent()
+        } else {
+            theme::text_secondary()
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(editor) = &mut this.editor {
+                editor.group = value.clone();
+            }
+            cx.notify();
+        }))
+        .child(div().truncate().child(label.to_string()))
+        .into_any_element()
+}
+
 fn new_connection_button(cx: &mut Context<VentoxApp>) -> AnyElement {
     div()
         .id("new-connection")
@@ -2162,7 +2979,7 @@ fn new_connection_button(cx: &mut Context<VentoxApp>) -> AnyElement {
         .text_size(theme::TEXT_CONTROL)
         .font_weight(theme::WEIGHT_SEMIBOLD)
         .text_color(theme::accent_text())
-        .on_click(cx.listener(|this, _, window, cx| this.open_new_editor(window, cx)))
+        .on_click(cx.listener(|this, _, window, cx| this.open_new_editor(None, window, cx)))
         .child(div().text_size(px(15.)).child("+"))
         .child("New connection")
         .into_any_element()
@@ -2307,6 +3124,7 @@ fn context_menu_item(
 fn connection_card(
     connections: &[Connection],
     index: usize,
+    size: theme::CardSize,
     cx: &mut Context<VentoxApp>,
 ) -> impl IntoElement {
     let connection = &connections[index];
@@ -2314,7 +3132,7 @@ fn connection_card(
         .id(("card", index))
         .flex()
         .flex_col()
-        .w(theme::CARD_WIDTH)
+        .w(size.width())
         .rounded_xl()
         .overflow_hidden()
         .bg(theme::surface())
@@ -2338,7 +3156,7 @@ fn connection_card(
                 cx.notify();
             }),
         )
-        .child(preview(connection))
+        .child(preview(connection, size.preview_height()))
         .child(
             div()
                 .flex()
@@ -2353,29 +3171,45 @@ fn connection_card(
                         .font_weight(theme::WEIGHT_SEMIBOLD)
                         .child(connection.name.clone()),
                 )
-                .child(
+                .child(if size == theme::CardSize::Large {
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
                         .gap(px(8.))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(theme::TEXT_MICRO)
-                                .font_family(theme::MONO_FAMILY)
-                                .text_color(theme::text_tertiary())
-                                .child(connection.address()),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(theme::TEXT_MICRO)
-                                .text_color(theme::text_tertiary())
-                                .child(connection.last_used.clone()),
-                        ),
-                ),
+                        .child(card_address(connection.address()))
+                        .child(card_last_used(connection.last_used.clone(), true))
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.))
+                        .child(card_address(connection.address()))
+                        .child(card_last_used(connection.last_used.clone(), false))
+                        .into_any_element()
+                }),
         )
+}
+
+fn card_address(address: String) -> AnyElement {
+    div()
+        .truncate()
+        .text_size(theme::TEXT_MICRO)
+        .font_family(theme::MONO_FAMILY)
+        .text_color(theme::text_tertiary())
+        .child(address)
+        .into_any_element()
+}
+
+fn card_last_used(last_used: String, shrink: bool) -> AnyElement {
+    div()
+        .when(shrink, |s| s.flex_shrink_0())
+        .truncate()
+        .text_size(theme::TEXT_MICRO)
+        .text_color(theme::text_tertiary())
+        .child(last_used)
+        .into_any_element()
 }
 
 fn protocol_tile(protocol: Protocol, size: gpui::Pixels) -> impl IntoElement {
@@ -2439,11 +3273,11 @@ fn protocol_family(protocol: Protocol) -> AnyElement {
         .into_any_element()
 }
 
-fn preview(connection: &Connection) -> impl IntoElement {
+fn preview(connection: &Connection, height: gpui::Pixels) -> impl IntoElement {
     let color = connection.protocol.color();
     div()
         .relative()
-        .h(px(104.))
+        .h(height)
         .w_full()
         .overflow_hidden()
         .child(div().absolute().inset_0().bg(theme::fade(color, 0.10)))
@@ -2452,7 +3286,7 @@ fn preview(connection: &Connection) -> impl IntoElement {
                 .absolute()
                 .right(px(-18.))
                 .bottom(px(-26.))
-                .text_size(px(104.))
+                .text_size(px(f32::from(height)))
                 .font_weight(theme::WEIGHT_BOLD)
                 .text_color(theme::fade(color, 0.08))
                 .child(connection.protocol.label()),

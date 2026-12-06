@@ -143,5 +143,6 @@ fn connection_from_address(address: &str, backend: Option<&str>, admin: bool) ->
         save_password: false,
         admin,
         pinned: false,
+        group: None,
     }
 }
