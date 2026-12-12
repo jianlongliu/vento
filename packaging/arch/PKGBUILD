@@ -1,6 +1,6 @@
 # Maintainer: Jianlong Liu
 pkgname=ventox
-pkgver=2026.12.06
+pkgver=2026.12.12rc1
 pkgrel=1
 pkgdesc="GPUI-based Wayland VNC, RDP and SPICE client"
 arch=('x86_64')
