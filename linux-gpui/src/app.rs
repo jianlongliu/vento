@@ -54,6 +54,67 @@ struct ContextMenu {
     position: gpui::Point<gpui::Pixels>,
 }
 
+/// A machine being dragged from a card or the sidebar onto a group.
+#[derive(Clone)]
+struct DraggedConnection {
+    index: usize,
+    name: SharedString,
+    protocol: Protocol,
+}
+
+impl DraggedConnection {
+    fn preview(
+        &self,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut gpui::App,
+    ) -> gpui::Entity<ConnectionDragPreview> {
+        cx.new(|_| ConnectionDragPreview {
+            name: self.name.clone(),
+            protocol: self.protocol,
+            position,
+        })
+    }
+}
+
+struct ConnectionDragPreview {
+    name: SharedString,
+    protocol: Protocol,
+    position: gpui::Point<gpui::Pixels>,
+}
+
+impl Render for ConnectionDragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .pl(self.position.x - px(100.))
+            .pt(self.position.y - px(21.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .w(px(200.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded_lg()
+                    .bg(theme::surface_raised())
+                    .border_1()
+                    .border_color(theme::border_strong())
+                    .shadow_lg()
+                    .child(protocol_tile(self.protocol, px(26.)))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(theme::TEXT_SMALL)
+                            .font_weight(theme::WEIGHT_MEDIUM)
+                            .text_color(theme::text())
+                            .child(self.name.clone()),
+                    ),
+            )
+    }
+}
+
+const DEFAULT_GROUP: &str = "Default";
+
 #[derive(Clone)]
 struct EditorState {
     existing: Option<usize>,
@@ -333,7 +394,9 @@ impl VentoxApp {
     }
 
     /// Write the editor back into the library, returning the saved row.
-    fn commit_editor(&mut self, cx: &mut Context<Self>) -> Option<Connection> {
+    /// `mark_used` is set when the save is immediately followed by a
+    /// connection; saving for later keeps the previous last-used value.
+    fn commit_editor(&mut self, mark_used: bool, cx: &mut Context<Self>) -> Option<Connection> {
         let editor = self.editor.clone()?;
         let name = editor.name.read(cx).content();
         let host = editor.host.read(cx).content().trim().to_string();
@@ -360,13 +423,21 @@ impl VentoxApp {
             .existing
             .map(|index| self.connections[index].pinned)
             .unwrap_or(false);
+        let last_used = if mark_used {
+            "Just now".to_string()
+        } else {
+            editor
+                .existing
+                .map(|index| self.connections[index].last_used.clone())
+                .unwrap_or_else(|| "Not connected yet".to_string())
+        };
         let connection = Connection {
             name,
             host,
             port,
             protocol: editor.protocol,
             username,
-            last_used: "Just now".into(),
+            last_used,
             online: false,
             send_clipboard: editor.send_clipboard,
             receive_clipboard: editor.receive_clipboard,
@@ -711,7 +782,7 @@ impl VentoxApp {
         if is_reserved_group_name(&name) {
             if let Some(group_editor) = &mut self.group_editor {
                 group_editor.notice =
-                    Some("“Ungrouped” is reserved for machines without a group.".into());
+                    Some("“Default” is reserved for machines without a group.".into());
             }
             cx.notify();
             return;
@@ -783,13 +854,35 @@ impl VentoxApp {
             .as_ref()
             .map(|editor| editor.password.read(cx).content())
             .unwrap_or_default();
-        let Some(connection) = self.commit_editor(cx) else {
+        let Some(connection) = self.commit_editor(true, cx) else {
             return;
         };
         self.editor = None;
         self.notice = None;
         self.open_session_deferred(connection, password, cx);
         cx.notify();
+    }
+
+    /// Save the editor without opening a session.
+    fn save_editor(&mut self, cx: &mut Context<Self>) {
+        if self.commit_editor(false, cx).is_some() {
+            self.editor = None;
+            self.notice = None;
+            cx.notify();
+        }
+    }
+
+    fn move_connection_to_group(
+        &mut self,
+        index: usize,
+        group: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if assign_connection_group(&mut self.connections, &mut self.groups, index, group) {
+            self.selected = Some(index);
+            self.save_library();
+            cx.notify();
+        }
     }
 
     fn delete_editor(&mut self, cx: &mut Context<Self>) {
@@ -836,6 +929,7 @@ impl VentoxApp {
                     || c.name.to_lowercase().contains(&query)
                     || c.host.to_lowercase().contains(&query)
                     || c.protocol.label().to_lowercase().contains(&query)
+                    || (c.group.is_none() && DEFAULT_GROUP.to_ascii_lowercase().contains(&query))
                     || c.group
                         .as_ref()
                         .is_some_and(|group| group.to_lowercase().contains(&query))
@@ -988,6 +1082,16 @@ impl VentoxApp {
                         let active = selected == Some(i);
                         div()
                             .id(("connection", i))
+                            .on_drag(
+                                DraggedConnection {
+                                    index: i,
+                                    name: c.name.clone().into(),
+                                    protocol: c.protocol,
+                                },
+                                |dragged: &DraggedConnection, position, _, cx| {
+                                    dragged.preview(position, cx)
+                                },
+                            )
                             .flex()
                             .items_center()
                             .gap(px(10.))
@@ -1195,7 +1299,7 @@ impl VentoxApp {
             .copied()
             .filter(|&index| connections[index].group.is_none())
             .collect();
-        if !ungrouped.is_empty() {
+        if !ungrouped.is_empty() || !searching {
             sections.push(group_section(
                 connections,
                 &ungrouped,
@@ -2141,6 +2245,27 @@ impl VentoxApp {
                                     .child(ghost_button("Cancel", cx))
                                     .child(
                                         div()
+                                            .id("save-connection")
+                                            .flex()
+                                            .items_center()
+                                            .h(px(32.))
+                                            .px(px(14.))
+                                            .rounded_lg()
+                                            .bg(theme::surface())
+                                            .border_1()
+                                            .border_color(theme::border())
+                                            .hover(|s| s.bg(theme::surface_hover()))
+                                            .cursor_pointer()
+                                            .text_size(theme::TEXT_CONTROL)
+                                            .font_weight(theme::WEIGHT_MEDIUM)
+                                            .text_color(theme::text_secondary())
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.save_editor(cx)),
+                                            )
+                                            .child("Save"),
+                                    )
+                                    .child(
+                                        div()
                                             .id("connect-connection")
                                             .flex()
                                             .items_center()
@@ -2525,7 +2650,33 @@ fn connection_summary(saved: usize) -> String {
 }
 
 fn is_reserved_group_name(name: &str) -> bool {
-    name.eq_ignore_ascii_case("Ungrouped")
+    name.eq_ignore_ascii_case(DEFAULT_GROUP)
+}
+
+/// Put a machine into `group`, or back into Default when it is `None`.
+/// Returns whether anything changed.
+fn assign_connection_group(
+    connections: &mut [Connection],
+    groups: &mut Vec<String>,
+    index: usize,
+    group: Option<String>,
+) -> bool {
+    let target = group.filter(|group| !group.trim().is_empty());
+    let Some(connection) = connections.get_mut(index) else {
+        return false;
+    };
+    if connection.group == target {
+        return false;
+    }
+    if let Some(group) = &target
+        && !groups
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(group))
+    {
+        groups.push(group.clone());
+    }
+    connection.group = target;
+    true
 }
 
 fn normalize_groups(groups: &mut Vec<String>, connections: &mut [Connection]) {
@@ -2643,7 +2794,8 @@ fn group_section(
     card_size: theme::CardSize,
     cx: &mut Context<VentoxApp>,
 ) -> AnyElement {
-    let group_name = group.clone().unwrap_or_else(|| "Ungrouped".into());
+    let group_name = group.clone().unwrap_or_else(|| DEFAULT_GROUP.into());
+    let drop_group = group.clone();
     let mut header = div()
         .flex()
         .items_center()
@@ -2689,17 +2841,32 @@ fn group_section(
 
     let body = if members.is_empty() {
         div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(64.))
+            .rounded_lg()
+            .border_1()
+            .border_dashed()
+            .border_color(theme::border_soft())
+            .bg(theme::fade(theme::text(), 0.02))
             .text_size(theme::TEXT_SMALL)
             .text_color(theme::text_tertiary())
-            .child("No machines in this group yet. Use + to add one.")
+            .child("Drag a machine here, or use + to add one.")
             .into_any_element()
     } else {
         card_grid(connections, members, card_size, cx)
     };
 
     div()
+        .id(("group-drop", group_index))
         .flex()
         .flex_col()
+        .on_drop(
+            cx.listener(move |this, dragged: &DraggedConnection, _, cx| {
+                this.move_connection_to_group(dragged.index, drop_group.clone(), cx);
+            }),
+        )
         .child(header)
         .child(body)
         .into_any_element()
@@ -3130,6 +3297,14 @@ fn connection_card(
     let connection = &connections[index];
     div()
         .id(("card", index))
+        .on_drag(
+            DraggedConnection {
+                index,
+                name: connection.name.clone().into(),
+                protocol: connection.protocol,
+            },
+            |dragged: &DraggedConnection, position, _, cx| dragged.preview(position, cx),
+        )
         .flex()
         .flex_col()
         .w(size.width())
@@ -3544,4 +3719,96 @@ fn ghost_button(label: &'static str, cx: &mut Context<VentoxApp>) -> impl IntoEl
         .text_color(theme::text_secondary())
         .on_click(cx.listener(|this, _, _, cx| this.close_editor(cx)))
         .child(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine(group: Option<&str>) -> Connection {
+        Connection {
+            name: "Machine".into(),
+            host: "192.0.2.10".into(),
+            port: 5900,
+            protocol: Protocol::VncTigerVnc,
+            username: String::new(),
+            last_used: "Yesterday".into(),
+            online: false,
+            send_clipboard: true,
+            receive_clipboard: true,
+            grab_keyboard: true,
+            save_password: false,
+            admin: false,
+            pinned: false,
+            group: group.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn default_is_the_reserved_ungrouped_bucket() {
+        assert!(is_reserved_group_name("Default"));
+        assert!(is_reserved_group_name("default"));
+        assert!(!is_reserved_group_name("Home"));
+    }
+
+    #[test]
+    fn moving_a_machine_into_a_group_adds_the_group() {
+        let mut connections = vec![machine(None)];
+        let mut groups = vec!["Home".into()];
+        assert!(assign_connection_group(
+            &mut connections,
+            &mut groups,
+            0,
+            Some("Build lab".into())
+        ));
+        assert_eq!(connections[0].group.as_deref(), Some("Build lab"));
+        assert_eq!(groups, vec!["Home", "Build lab"]);
+    }
+
+    #[test]
+    fn moving_a_machine_to_default_clears_its_group() {
+        let mut connections = vec![machine(Some("Home"))];
+        let mut groups = vec!["Home".into()];
+        assert!(assign_connection_group(
+            &mut connections,
+            &mut groups,
+            0,
+            None
+        ));
+        assert!(connections[0].group.is_none());
+        assert!(!assign_connection_group(
+            &mut connections,
+            &mut groups,
+            0,
+            None
+        ));
+    }
+
+    #[test]
+    fn moving_to_the_same_group_is_a_no_op() {
+        let mut connections = vec![machine(Some("Home"))];
+        let mut groups = vec!["Home".into()];
+        assert!(!assign_connection_group(
+            &mut connections,
+            &mut groups,
+            0,
+            Some("Home".into())
+        ));
+        assert_eq!(connections[0].group.as_deref(), Some("Home"));
+        assert_eq!(groups, vec!["Home"]);
+    }
+
+    #[test]
+    fn an_unknown_index_is_ignored() {
+        let mut connections = vec![machine(None)];
+        let mut groups = vec!["Home".into()];
+        assert!(!assign_connection_group(
+            &mut connections,
+            &mut groups,
+            9,
+            Some("Home".into())
+        ));
+        assert!(connections[0].group.is_none());
+        assert_eq!(groups, vec!["Home"]);
+    }
 }
