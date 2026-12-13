@@ -1068,9 +1068,6 @@ impl Render for SessionWindow {
                 }
             }));
         }
-        window.on_modifiers_changed(
-            cx.listener(|this, event, _, _cx| this.on_modifiers_changed(event)),
-        );
         self.request_remote_size(window, cx);
         // The credentials prompt takes the keyboard as soon as it appears, so
         // typing and then Enter work without touching the mouse: the username
@@ -1102,6 +1099,9 @@ impl Render for SessionWindow {
             .bg(rgb(0x000000))
             .font_family(theme::FONT_FAMILY)
             .text_color(theme::text())
+            .on_modifiers_changed(
+                cx.listener(|this, event, _, _cx| this.on_modifiers_changed(event)),
+            )
             .children((!fullscreen).then(|| self.titlebar()))
             .child(
                 div()
