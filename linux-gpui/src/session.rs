@@ -15,18 +15,21 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage, ScrollDelta,
-    ScrollWheelEvent, Task, Window, div, img, px, rgb, rgba,
+    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    RenderImage, ScrollDelta, ScrollWheelEvent, Subscription, Task, Window, div, img, px, rgb,
+    rgba,
 };
 
 use api::Credentials;
 use api::backend::{Backend, Facts};
-use api::events::{Event, Mailbox};
+use api::events::{Event, Identity, Mailbox};
 use api::kind::{Connect, Dirs, Platform};
 use api::options::Options;
+use api::trust::{Decision, Pinned};
 use platform_linux::ffmpeg::{FFmpeg, Hardware};
 
 use crate::keys;
+use crate::known_hosts::KnownHosts;
 use crate::model::{Connection, Protocol};
 use crate::passwords::Passwords;
 use crate::store;
@@ -38,6 +41,8 @@ struct BackendSession {
     mailbox: Arc<Mailbox>,
     wake_rx: smol::channel::Receiver<()>,
     password: Option<String>,
+    /// The address and policy this backend's server identity is filed under.
+    pinned: Pinned,
 }
 
 fn start_backend(
@@ -83,6 +88,9 @@ fn start_backend(
     };
     let address = connection.address();
     let client_name = client_name();
+    // The same rule for every backend: the address as its `About` files it,
+    // and whether a first sight is already vouched for.
+    let pinned = api::trust::pinned_as(kind.about, &address, &options);
     // The editor's password wins; otherwise reuse one entered earlier in
     // this run, so a card click does not prompt twice.
     let password = if password.is_empty() {
@@ -126,6 +134,7 @@ fn start_backend(
         mailbox,
         wake_rx,
         password,
+        pinned,
     })
 }
 
@@ -199,6 +208,11 @@ enum Prompt {
     Trust {
         title: String,
         detail: String,
+        /// The fingerprint to pin when this is answered with Trust, for a
+        /// question that names one. A question without an identity (an
+        /// anonymous TLS tunnel, or a library's own prompt) has none and is
+        /// asked again next time.
+        fingerprint: Option<String>,
     },
     Message {
         text: String,
@@ -211,6 +225,11 @@ pub struct SessionWindow {
     connection: Connection,
     backend: Arc<dyn Backend>,
     _mailbox: Arc<Mailbox>,
+    /// The identity this session's server is pinned against, from the
+    /// backend's `About` and the connection's address.
+    pinned: Pinned,
+    /// The pins themselves, shared with the existing Linux client.
+    known_hosts: KnownHosts,
     state: State,
     status: Option<String>,
     facts: Facts,
@@ -249,7 +268,19 @@ pub struct SessionWindow {
     refocus: bool,
     buttons: i32,
     pointer: (i32, i32),
+    /// The keysyms the far end has down, by key id. Keeping the keysym from
+    /// the press lets a release (and an auto-repeat whose key was renamed by
+    /// a Shift change) still use the character that went down.
+    held_keys: HashMap<i64, u32>,
+    /// The Ctrl/Alt/Super keys replayed around a key, by the key's id, so
+    /// the release can find the press it belongs to.
     synthetic_modifiers: HashMap<i64, Vec<(i64, u32)>>,
+    /// The Shift state GPUI last reported. `None` until the first frame,
+    /// when it is seeded from the window, so Shift already held when the
+    /// session opens is not sent as a press of its own.
+    shift: Option<bool>,
+    /// Kept alive so the window-activation callback stays registered.
+    activation: Option<Subscription>,
 }
 
 fn spawn_events(
@@ -289,6 +320,7 @@ impl SessionWindow {
             mailbox,
             wake_rx,
             password: pending_password,
+            pinned,
         } = initial;
         let send_clipboard = connection.send_clipboard;
         let receive_clipboard = connection.receive_clipboard;
@@ -310,6 +342,8 @@ impl SessionWindow {
             connection,
             backend,
             _mailbox: mailbox,
+            pinned,
+            known_hosts: KnownHosts::in_dir(&store::state_dir()),
             state: State::Connecting,
             status: None,
             facts: Facts::NONE,
@@ -343,7 +377,10 @@ impl SessionWindow {
             refocus: false,
             buttons: 0,
             pointer: (0, 0),
+            held_keys: HashMap::new(),
             synthetic_modifiers: HashMap::new(),
+            shift: None,
+            activation: None,
         };
         this.schedule_toolbar_hide(cx);
         this
@@ -416,7 +453,7 @@ impl SessionWindow {
                     // prompts instead of silently reusing the bad value.
                     self.pending_password = None;
                     cx.global::<Passwords>().forget(&self.connection.address());
-                    self.prompt = Some(Prompt::Credentials { needs_user });
+                    self.show_prompt(Prompt::Credentials { needs_user });
                     self.focus_password = true;
                 }
                 Event::PromptWithdrawn => {
@@ -424,21 +461,66 @@ impl SessionWindow {
                     self.refocus = true;
                 }
                 Event::TrustNeeded { fingerprint } => {
-                    self.prompt = Some(Prompt::Trust {
-                        title: "Unrecognised server".into(),
-                        detail: format!("SHA-256 fingerprint\n{fingerprint}"),
-                    });
+                    // One rule for every backend: a fingerprint this address
+                    // was trusted with proceeds silently, and anything else
+                    // is a question. The answer is pinned when it is Trust,
+                    // so an accepted server is not asked about again.
+                    match api::trust::decide(&self.known_hosts, &self.pinned, &fingerprint) {
+                        Decision::Matches | Decision::FirstSight => {
+                            log::info!(
+                                "server key for {} matches its pin",
+                                self.connection.address()
+                            );
+                            self.backend.answer_trust(true);
+                        }
+                        Decision::Ask {
+                            identity,
+                            matching_address,
+                        } => {
+                            let (title, detail) = match identity {
+                                Identity::New => (
+                                    "Unrecognised server".to_string(),
+                                    format!(
+                                        "This client has not seen this server before. Check the key before trusting it.\n\nSHA-256 fingerprint\n{fingerprint}"
+                                    ),
+                                ),
+                                Identity::Changed => (
+                                    "Server key changed".to_string(),
+                                    format!(
+                                        "The key is different from the one this address was trusted with. That can be a reinstalled server, or something impersonating it.\n\nSHA-256 fingerprint\n{fingerprint}"
+                                    ),
+                                ),
+                                Identity::MatchesAnother => (
+                                    "Server key seen elsewhere".to_string(),
+                                    format!(
+                                        "The same key is already trusted for {matching_address}.\n\nSHA-256 fingerprint\n{fingerprint}"
+                                    ),
+                                ),
+                                _ => (
+                                    "Verify server identity".to_string(),
+                                    format!("SHA-256 fingerprint\n{fingerprint}"),
+                                ),
+                            };
+                            self.show_prompt(Prompt::Trust {
+                                title,
+                                detail,
+                                fingerprint: Some(fingerprint),
+                            });
+                        }
+                    }
                 }
                 Event::Unverified { why } => {
-                    self.prompt = Some(Prompt::Trust {
+                    self.show_prompt(Prompt::Trust {
                         title: "Server not verified".into(),
                         detail: why,
+                        fingerprint: None,
                     });
                 }
                 Event::Question { title, text } => {
-                    self.prompt = Some(Prompt::Trust {
+                    self.show_prompt(Prompt::Trust {
                         title,
                         detail: text,
+                        fingerprint: None,
                     });
                 }
                 Event::SecurityNeeded {
@@ -448,11 +530,12 @@ impl SessionWindow {
                     catchphrase,
                     matching_address,
                 } => {
-                    self.prompt = Some(Prompt::Trust {
+                    self.show_prompt(Prompt::Trust {
                         title: "Verify server identity".into(),
                         detail: format!(
                             "{identity:?} identity\n{encryption:?}\n\nSignature: {signature}\nCatchphrase: {catchphrase}\nAddress: {matching_address}"
                         ),
+                        fingerprint: None,
                     });
                 }
                 Event::Message {
@@ -461,7 +544,7 @@ impl SessionWindow {
                     confirm_label,
                     ..
                 } => {
-                    self.prompt = Some(Prompt::Message {
+                    self.show_prompt(Prompt::Message {
                         text,
                         confirm: confirm_label,
                         question,
@@ -558,6 +641,7 @@ impl SessionWindow {
                 self.backend = next.backend;
                 self._mailbox = next.mailbox;
                 self.pending_password = next.password;
+                self.pinned = next.pinned;
                 self.event_task = spawn_events(cx, &self._mailbox, next.wake_rx, self.generation);
                 self.state = State::Connecting;
                 self.status = Some("Reconnecting…".into());
@@ -568,7 +652,11 @@ impl SessionWindow {
                 self.last_frame = None;
                 self.buffer.clear();
                 self.buttons = 0;
+                self.held_keys.clear();
                 self.synthetic_modifiers.clear();
+                // The new backend has no keys down; let the first frame seed
+                // the modifier state from the window rather than replaying it.
+                self.shift = None;
                 cx.notify();
             }
             Err(e) => {
@@ -625,10 +713,21 @@ impl SessionWindow {
     fn accept_prompt(&mut self, cx: &mut Context<Self>) {
         match self.prompt.take() {
             Some(Prompt::Credentials { .. }) => self.answer_credentials(cx),
-            Some(Prompt::Message {
-                question: false, ..
+            Some(Prompt::Trust {
+                fingerprint: Some(fingerprint),
+                ..
+            }) => {
+                // Trust pins: the next connection to this address is silent
+                // while the key matches, and warns when it does not.
+                api::trust::answered(&self.known_hosts, &self.pinned, &fingerprint, true, true);
+                self.backend.answer_trust(true);
+            }
+            Some(Prompt::Trust {
+                fingerprint: None, ..
             })
-            | Some(Prompt::Trust { .. }) => {
+            | Some(Prompt::Message {
+                question: false, ..
+            }) => {
                 self.backend.answer_trust(true);
             }
             Some(Prompt::Message { .. }) => self.backend.answer_trust(true),
@@ -789,6 +888,17 @@ impl SessionWindow {
         }
     }
 
+    /// The far end's id for a key event: the key's own, or the other Shift
+    /// level of the pair when the character changed while the key was held.
+    fn held_id(&self, key: &str) -> Option<i64> {
+        let exact = keys::key_id(key);
+        if self.held_keys.contains_key(&exact) {
+            return Some(exact);
+        }
+        let twin = keys::shift_twin(key).map(keys::key_id)?;
+        self.held_keys.contains_key(&twin).then_some(twin)
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         // While a prompt is open, Enter answers it and Escape cancels it.
         // Every other key belongs to the prompt, not the far end.
@@ -827,25 +937,81 @@ impl SessionWindow {
             cx.notify();
             return;
         }
-        let modifiers = keys::modifiers(&event.keystroke);
-        for (id, keysym) in &modifiers {
-            self.backend.key_down(*keysym, *id);
+        if let Some(id) = self.held_id(&event.keystroke.key) {
+            // A key already down is auto-repeating: its modifiers are still
+            // down at the far end, and the repeat must use the keysym the
+            // press went down with, not one renamed by a Shift change.
+            if let Some(keysym) = self.held_keys.get(&id).copied() {
+                self.backend.key_down(keysym, id);
+            }
+            return;
         }
-        if let Some(keysym) = keys::keysym(&event.keystroke) {
-            let id = keys::key_id(&event.keystroke.key);
-            self.backend.key_down(keysym, id);
-            self.synthetic_modifiers.insert(id, modifiers);
+        let Some(keysym) = keys::keysym(&event.keystroke) else {
+            return;
+        };
+        let id = keys::key_id(&event.keystroke.key);
+        let modifiers = keys::chord_modifiers(&event.keystroke);
+        for (modifier_id, keysym) in &modifiers {
+            self.backend.key_down(*keysym, *modifier_id);
         }
+        self.held_keys.insert(id, keysym);
+        self.backend.key_down(keysym, id);
+        self.synthetic_modifiers.insert(id, modifiers);
     }
 
     fn on_key_up(&mut self, event: &KeyUpEvent) {
-        let id = keys::key_id(&event.keystroke.key);
+        let Some(id) = self.held_id(&event.keystroke.key) else {
+            return;
+        };
+        self.held_keys.remove(&id);
         self.backend.key_up(id);
         if let Some(modifiers) = self.synthetic_modifiers.remove(&id) {
             for (modifier_id, _) in modifiers {
                 self.backend.key_up(modifier_id);
             }
         }
+    }
+
+    /// Sends Shift from its state changes, so a tap of it reaches the far
+    /// end and its input method can switch. Ctrl, Alt and Super stay
+    /// synthetic (see `keys::chord_modifiers`): replaying them around each
+    /// key keeps a local Super or Alt chord from leaking a lone tap.
+    fn on_modifiers_changed(&mut self, event: &ModifiersChangedEvent) {
+        let shift = event.modifiers.shift;
+        let Some(previous) = self.shift.replace(shift) else {
+            // The first report is the state the window opened with, which
+            // the first frame already seeded: there is no edge to send.
+            return;
+        };
+        if previous == shift {
+            return;
+        }
+        if shift {
+            if !self.held_keys.contains_key(&keys::SHIFT_ID) {
+                self.held_keys.insert(keys::SHIFT_ID, keys::SHIFT_L);
+                self.backend.key_down(keys::SHIFT_L, keys::SHIFT_ID);
+            }
+        } else if self.held_keys.remove(&keys::SHIFT_ID).is_some() {
+            self.backend.key_up(keys::SHIFT_ID);
+        }
+    }
+
+    /// Lets go of every key the far end has down. The keys stay down here
+    /// until released; a modifier still held when the window comes back is
+    /// not pressed again, so the far end starts from a clean state.
+    fn release_keys(&mut self) {
+        if !self.held_keys.is_empty() || !self.synthetic_modifiers.is_empty() {
+            self.held_keys.clear();
+            self.synthetic_modifiers.clear();
+            self.backend.release_all_keys();
+        }
+    }
+
+    fn show_prompt(&mut self, prompt: Prompt) {
+        // The prompt takes the keyboard: a key still down would not see its
+        // release here, so let go of it at the far end now.
+        self.release_keys();
+        self.prompt = Some(prompt);
     }
 
     fn status_text(&self) -> &'static str {
@@ -884,6 +1050,27 @@ impl Drop for SessionWindow {
 impl Render for SessionWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let fullscreen = window.is_fullscreen();
+        // GPUI's Linux backends report modifier keys only as a modifier
+        // state, never as key events. Turn Shift's changes into the press or
+        // release the far end needs, so it can switch its input method.
+        if self.shift.is_none() {
+            self.shift = Some(window.modifiers().shift);
+        }
+        if self.activation.is_none() {
+            self.activation = Some(cx.observe_window_activation(window, |this, window, _cx| {
+                if window.is_window_active() {
+                    // While the window was away Shift may have changed
+                    // without an event; take the current state as the
+                    // baseline rather than replaying a stale edge.
+                    this.shift = Some(window.modifiers().shift);
+                } else {
+                    this.release_keys();
+                }
+            }));
+        }
+        window.on_modifiers_changed(
+            cx.listener(|this, event, _, _cx| this.on_modifiers_changed(event)),
+        );
         self.request_remote_size(window, cx);
         // The credentials prompt takes the keyboard as soon as it appears, so
         // typing and then Enter work without touching the mouse: the username
@@ -1348,7 +1535,7 @@ impl SessionWindow {
                     String::new()
                 },
             ),
-            Prompt::Trust { title, detail } => (title.clone(), detail.clone()),
+            Prompt::Trust { title, detail, .. } => (title.clone(), detail.clone()),
             Prompt::Message { text, .. } => ("Message from the server".to_string(), text.clone()),
         };
         let is_credentials = matches!(prompt, Prompt::Credentials { .. });

@@ -3,11 +3,17 @@
 //! GPUI keystrokes as the far end wants them: an X11 keysym plus a stable
 //! identity per logical key, and the modifier keys a chord implies.
 //!
-//! GPUI delivers logical keys with the modifiers resolved (Ctrl+C arrives as
-//! key `c` with `control`), so a chord is replayed to the far end as the
-//! modifier's own key down, the key, then the modifier up. Shift is not
-//! replayed for typed characters because `key_char` already carries the
-//! shifted result; it is replayed for named keys (Shift+Left selects).
+//! GPUI's Linux backends do not deliver key events for modifier keys; they
+//! report the modifier state instead. Shift is sent from that state, since a
+//! tap of it has to reach the far end even when no other key is pressed;
+//! Ctrl, Alt and Super are replayed around each key they modify. Everything
+//! else arrives as a logical key with its modifiers resolved (Ctrl+C arrives
+//! as key `c` with `control`).
+//!
+//! A key is identified by its logical name. The name can change while the
+//! key is held (releasing Shift first turns `!` into `1`), so a release also
+//! names the other character of a US-layout pair and the session releases
+//! whichever one it has down.
 
 use gpui::Keystroke;
 
@@ -16,28 +22,22 @@ pub const CONTROL_L: u32 = 0xffe3;
 pub const ALT_L: u32 = 0xffe9;
 pub const SUPER_L: u32 = 0xffeb;
 
-const SHIFT_ID: i64 = 1_000_001;
+pub const SHIFT_ID: i64 = 1_000_001;
 const CONTROL_ID: i64 = 1_000_002;
 const ALT_ID: i64 = 1_000_003;
 const SUPER_ID: i64 = 1_000_004;
 
-/// The modifier keys a keystroke needs replayed, as `(key_id, keysym)`.
-pub fn modifiers(keystroke: &Keystroke) -> Vec<(i64, u32)> {
+/// The modifier keys a chord needs replayed, as `(key_id, keysym)`. Shift is
+/// not here: it is sent from the modifier state, because a tap of Shift has
+/// to reach the far end even when no other key is pressed. Ctrl, Alt and
+/// Super are replayed around each key they modify.
+pub fn chord_modifiers(keystroke: &Keystroke) -> Vec<(i64, u32)> {
     let mut mods = Vec::new();
     if keystroke.modifiers.control && !is_modifier_key(&keystroke.key) {
         mods.push((CONTROL_ID, CONTROL_L));
     }
     if keystroke.modifiers.alt && !is_modifier_key(&keystroke.key) {
         mods.push((ALT_ID, ALT_L));
-    }
-    if keystroke.modifiers.shift
-        && !is_modifier_key(&keystroke.key)
-        && (keystroke.key_char.is_none()
-            || keystroke.modifiers.control
-            || keystroke.modifiers.alt
-            || keystroke.modifiers.platform)
-    {
-        mods.push((SHIFT_ID, SHIFT_L));
     }
     if keystroke.modifiers.platform && !is_modifier_key(&keystroke.key) {
         mods.push((SUPER_ID, SUPER_L));
@@ -61,6 +61,45 @@ fn is_modifier_key(key: &str) -> bool {
             | "capslock"
             | "caps_lock"
     )
+}
+
+/// The other character the same US-layout key types with Shift. GPUI names
+/// a key after the character it currently types, so when Shift changes
+/// between a press and its release the release arrives under the twin's
+/// name.
+pub fn shift_twin(key: &str) -> Option<&'static str> {
+    const PAIRS: [(&str, &str); 21] = [
+        ("`", "~"),
+        ("1", "!"),
+        ("2", "@"),
+        ("3", "#"),
+        ("4", "$"),
+        ("5", "%"),
+        ("6", "^"),
+        ("7", "&"),
+        ("8", "*"),
+        ("9", "("),
+        ("0", ")"),
+        ("-", "_"),
+        ("=", "+"),
+        ("[", "{"),
+        ("]", "}"),
+        ("\\", "|"),
+        (";", ":"),
+        ("'", "\""),
+        (",", "<"),
+        (".", ">"),
+        ("/", "?"),
+    ];
+    for (plain, shifted) in PAIRS {
+        if key == plain {
+            return Some(shifted);
+        }
+        if key == shifted {
+            return Some(plain);
+        }
+    }
+    None
 }
 
 /// The keysym to send for the key itself.
@@ -201,25 +240,47 @@ mod tests {
     }
 
     #[test]
-    fn a_chord_uses_the_key_name_and_replays_its_modifiers() {
+    fn a_chord_uses_the_key_name() {
         let ctrl_c = stroke("c", Some("c"), true, false, false, false);
         assert_eq!(keysym(&ctrl_c), Some(0x63));
-        assert_eq!(modifiers(&ctrl_c), vec![(CONTROL_ID, CONTROL_L)]);
-
-        let ctrl_shift_c = stroke("c", Some("C"), true, false, true, false);
-        assert_eq!(
-            modifiers(&ctrl_shift_c),
-            vec![(CONTROL_ID, CONTROL_L), (SHIFT_ID, SHIFT_L)]
-        );
     }
 
     #[test]
-    fn shift_is_replayed_for_named_keys_but_not_for_typed_characters() {
-        let shifted_letter = stroke("a", Some("A"), false, false, true, false);
-        assert!(modifiers(&shifted_letter).is_empty());
+    fn a_chord_replays_ctrl_alt_and_super_but_not_shift() {
+        let ctrl_c = stroke("c", Some("c"), true, false, false, false);
+        assert_eq!(chord_modifiers(&ctrl_c), vec![(CONTROL_ID, CONTROL_L)]);
 
-        let shifted_left = stroke("left", None, false, false, true, false);
-        assert_eq!(modifiers(&shifted_left), vec![(SHIFT_ID, SHIFT_L)]);
+        let ctrl_shift_c = stroke("c", Some("C"), true, false, true, false);
+        assert_eq!(
+            chord_modifiers(&ctrl_shift_c),
+            vec![(CONTROL_ID, CONTROL_L)]
+        );
+
+        let alt_super_c = stroke("c", Some("c"), false, true, false, true);
+        assert_eq!(
+            chord_modifiers(&alt_super_c),
+            vec![(ALT_ID, ALT_L), (SUPER_ID, SUPER_L)]
+        );
+
+        let shift_c = stroke("c", Some("C"), false, false, true, false);
+        assert!(chord_modifiers(&shift_c).is_empty());
+    }
+
+    #[test]
+    fn a_release_finds_the_shift_level_it_was_pressed_at() {
+        assert_eq!(shift_twin("1"), Some("!"));
+        assert_eq!(shift_twin("!"), Some("1"));
+        assert_eq!(shift_twin(","), Some("<"));
+        assert_eq!(shift_twin("\\"), Some("|"));
+        assert_eq!(shift_twin("a"), None);
+        assert_eq!(shift_twin("left"), None);
+    }
+
+    #[test]
+    fn named_keys_have_no_shift_twin() {
+        for key in ["enter", "tab", "pageup", "f1", "space"] {
+            assert_eq!(shift_twin(key), None, "{key}");
+        }
     }
 
     #[test]

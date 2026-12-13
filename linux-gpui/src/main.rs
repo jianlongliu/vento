@@ -9,6 +9,7 @@ mod about;
 mod app;
 mod assets;
 mod keys;
+mod known_hosts;
 mod model;
 mod passwords;
 mod secrets;
