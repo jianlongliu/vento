@@ -23,9 +23,13 @@ how much of it is implemented.
   change. Trusting it replaces the pin; it is never bypassed automatically.
 - A fingerprint already pinned for another address is shown with the address
   it matches, and is still confirmed.
-- A question that carries no usable certificate fingerprint cannot be pinned
-  and is asked on every connection. This covers anonymous TLS, TigerVNC's
-  RSA-AES host-key question, and RealVNC's security prompt.
+- TigerVNC's RSA-AES host-key question carries that key's fingerprint in the
+  question text (`xx-xx-…`, RealVNC's format). The Linux GPUI client pins it
+  in the same store under the connection address: the first Trust remembers
+  it, a matching key is silent, and a changed key is asked about again.
+- A question that carries no usable fingerprint cannot be pinned and is asked
+  on every connection. This covers anonymous TLS and RealVNC's security
+  prompt.
 - The decision rule is `api::trust`. A backend reports a fingerprint and
   applies the answer; it keeps no second pin store.
 - Security prompts are blocking. They are not auto-dismissed or auto-accepted;
@@ -54,6 +58,17 @@ how much of it is implemented.
   is released at the far end.
 - When GPUI reports the modifier state at window activation, it becomes the
   new baseline; a modifier still held is not pressed again after a release-all.
+
+## Session controls
+
+- The floating toolbar has a `Ctrl+Alt+Del` button while the session is
+  connected. It sends Control_L, Alt_L and Delete as one chord through the
+  selected backend, using synthetic key ids that cannot collide with held
+  local keys.
+- The toolbar hides itself after a few seconds, or immediately when its
+  left-edge chevron button is clicked. While collapsed, a top-centre chevron
+  handle expands it and the top-edge hover does not; otherwise moving the
+  pointer into the top edge brings it back.
 
 ## Limitations
 

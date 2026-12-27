@@ -17,7 +17,11 @@ const CLOSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" heigh
 
 const PIN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M4 2.5h8v11l-4-2.8-4 2.8z" fill="currentColor"/></svg>"##;
 
-const VENTOX: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 9.5l4 5.5 4-5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const CHEVRON_UP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M4.5 10 8 6.5l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+
+const CHEVRON_DOWN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M4.5 6 8 9.5 11.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+
+const VENTOX: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M5.8 5.5 12 18.6 18.2 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
@@ -26,6 +30,8 @@ impl AssetSource for Assets {
             "icons/maximize.svg" => Some(Cow::Borrowed(MAXIMIZE.as_bytes())),
             "icons/close.svg" => Some(Cow::Borrowed(CLOSE.as_bytes())),
             "icons/pin.svg" => Some(Cow::Borrowed(PIN.as_bytes())),
+            "icons/chevron-up.svg" => Some(Cow::Borrowed(CHEVRON_UP.as_bytes())),
+            "icons/chevron-down.svg" => Some(Cow::Borrowed(CHEVRON_DOWN.as_bytes())),
             "icons/ventox.svg" => Some(Cow::Borrowed(VENTOX.as_bytes())),
             _ => None,
         })

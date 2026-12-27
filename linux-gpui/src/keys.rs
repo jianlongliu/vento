@@ -21,6 +21,7 @@ pub const SHIFT_L: u32 = 0xffe1;
 pub const CONTROL_L: u32 = 0xffe3;
 pub const ALT_L: u32 = 0xffe9;
 pub const SUPER_L: u32 = 0xffeb;
+pub const DELETE: u32 = 0xffff;
 
 pub const SHIFT_ID: i64 = 1_000_001;
 const CONTROL_ID: i64 = 1_000_002;
@@ -138,7 +139,7 @@ fn name_to_keysym(key: &str) -> Option<u32> {
         "tab" => 0xff09,
         "backspace" => 0xff08,
         "escape" | "esc" => 0xff1b,
-        "delete" => 0xffff,
+        "delete" => DELETE,
         "insert" => 0xff63,
         "home" => 0xff50,
         "end" => 0xff57,

@@ -17,7 +17,7 @@ use gpui::{
     AnyElement, App, ClipboardItem, Context, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
     RenderImage, ScrollDelta, ScrollWheelEvent, Subscription, Task, Window, div, img, px, rgb,
-    rgba,
+    rgba, svg,
 };
 
 use api::Credentials;
@@ -35,6 +35,12 @@ use crate::passwords::Passwords;
 use crate::store;
 use crate::text_input::TextInput;
 use crate::theme;
+
+/// Synthetic key ids for the toolbar's Ctrl+Alt+Delete chord. Negative ids
+/// cannot collide with `keys::key_id`, which always returns a non-negative
+/// value.
+const CTRL_ALT_DEL_KEYS: [(i64, u32); 3] =
+    [(-1, keys::CONTROL_L), (-2, keys::ALT_L), (-3, keys::DELETE)];
 
 struct BackendSession {
     backend: Arc<dyn Backend>,
@@ -248,6 +254,9 @@ pub struct SessionWindow {
     toolbar_visible: bool,
     toolbar_hovered: bool,
     toolbar_generation: u64,
+    /// The toolbar was collapsed with its chevron button. A small
+    /// top-centre handle expands it again, and the top-edge hover does not.
+    toolbar_collapsed: bool,
     last_frame: Option<Instant>,
     send_clipboard: bool,
     receive_clipboard: bool,
@@ -359,6 +368,7 @@ impl SessionWindow {
             toolbar_visible: true,
             toolbar_hovered: false,
             toolbar_generation: 0,
+            toolbar_collapsed: false,
             last_frame: None,
             send_clipboard,
             receive_clipboard,
@@ -387,11 +397,29 @@ impl SessionWindow {
     }
 
     fn show_toolbar(&mut self, cx: &mut Context<Self>) {
+        if self.toolbar_collapsed {
+            return;
+        }
         if !self.toolbar_visible {
             self.toolbar_visible = true;
             cx.notify();
         }
         self.schedule_toolbar_hide(cx);
+    }
+
+    fn collapse_toolbar(&mut self, cx: &mut Context<Self>) {
+        self.toolbar_collapsed = true;
+        self.toolbar_visible = false;
+        self.toolbar_hovered = false;
+        self.toolbar_generation = self.toolbar_generation.wrapping_add(1);
+        cx.notify();
+    }
+
+    fn expand_toolbar(&mut self, cx: &mut Context<Self>) {
+        self.toolbar_collapsed = false;
+        self.toolbar_visible = true;
+        self.schedule_toolbar_hide(cx);
+        cx.notify();
     }
 
     fn schedule_toolbar_hide(&mut self, cx: &mut Context<Self>) {
@@ -465,49 +493,7 @@ impl SessionWindow {
                     // was trusted with proceeds silently, and anything else
                     // is a question. The answer is pinned when it is Trust,
                     // so an accepted server is not asked about again.
-                    match api::trust::decide(&self.known_hosts, &self.pinned, &fingerprint) {
-                        Decision::Matches | Decision::FirstSight => {
-                            log::info!(
-                                "server key for {} matches its pin",
-                                self.connection.address()
-                            );
-                            self.backend.answer_trust(true);
-                        }
-                        Decision::Ask {
-                            identity,
-                            matching_address,
-                        } => {
-                            let (title, detail) = match identity {
-                                Identity::New => (
-                                    "Unrecognised server".to_string(),
-                                    format!(
-                                        "This client has not seen this server before. Check the key before trusting it.\n\nSHA-256 fingerprint\n{fingerprint}"
-                                    ),
-                                ),
-                                Identity::Changed => (
-                                    "Server key changed".to_string(),
-                                    format!(
-                                        "The key is different from the one this address was trusted with. That can be a reinstalled server, or something impersonating it.\n\nSHA-256 fingerprint\n{fingerprint}"
-                                    ),
-                                ),
-                                Identity::MatchesAnother => (
-                                    "Server key seen elsewhere".to_string(),
-                                    format!(
-                                        "The same key is already trusted for {matching_address}.\n\nSHA-256 fingerprint\n{fingerprint}"
-                                    ),
-                                ),
-                                _ => (
-                                    "Verify server identity".to_string(),
-                                    format!("SHA-256 fingerprint\n{fingerprint}"),
-                                ),
-                            };
-                            self.show_prompt(Prompt::Trust {
-                                title,
-                                detail,
-                                fingerprint: Some(fingerprint),
-                            });
-                        }
-                    }
+                    self.answer_trust_fingerprint(fingerprint, "SHA-256 fingerprint");
                 }
                 Event::Unverified { why } => {
                     self.show_prompt(Prompt::Trust {
@@ -517,11 +503,17 @@ impl SessionWindow {
                     });
                 }
                 Event::Question { title, text } => {
-                    self.show_prompt(Prompt::Trust {
-                        title,
-                        detail: text,
-                        fingerprint: None,
-                    });
+                    if let Some(fingerprint) = question_fingerprint(&title, &text) {
+                        // TigerVNC's RSA-AES host-key question carries the
+                        // same identity as a certificate, only in its text.
+                        self.answer_trust_fingerprint(fingerprint, "Server key fingerprint");
+                    } else {
+                        self.show_prompt(Prompt::Trust {
+                            title,
+                            detail: text,
+                            fingerprint: None,
+                        });
+                    }
                 }
                 Event::SecurityNeeded {
                     identity,
@@ -564,6 +556,33 @@ impl SessionWindow {
         cx.notify();
     }
 
+    /// Checks a fingerprint against the pins, answers silently when it
+    /// matches, and otherwise asks the user. On Trust the answer pins the
+    /// fingerprint, so the next connection to this address is silent.
+    fn answer_trust_fingerprint(&mut self, fingerprint: String, label: &str) {
+        match api::trust::decide(&self.known_hosts, &self.pinned, &fingerprint) {
+            Decision::Matches | Decision::FirstSight => {
+                log::info!(
+                    "server key for {} matches its pin",
+                    self.connection.address()
+                );
+                self.backend.answer_trust(true);
+            }
+            Decision::Ask {
+                identity,
+                matching_address,
+            } => {
+                let (title, detail) =
+                    trust_prompt(identity, &matching_address, &fingerprint, label);
+                self.show_prompt(Prompt::Trust {
+                    title,
+                    detail,
+                    fingerprint: Some(fingerprint),
+                });
+            }
+        }
+    }
+
     fn read_frame(&mut self, cx: &mut Context<Self>) {
         let width = self.facts.width;
         let height = self.facts.height;
@@ -603,6 +622,21 @@ impl SessionWindow {
             }
         }
         self.last_frame = Some(Instant::now());
+    }
+
+    /// Sends Ctrl+Alt+Delete as one chord for a Windows server that must
+    /// receive the secure attention sequence; the local compositor or logind
+    /// may never deliver the chord to this window.
+    fn send_ctrl_alt_del(&mut self) {
+        if !matches!(self.state, State::Connected) {
+            return;
+        }
+        for (id, keysym) in CTRL_ALT_DEL_KEYS {
+            self.backend.key_down(keysym, id);
+        }
+        for (id, _) in CTRL_ALT_DEL_KEYS.into_iter().rev() {
+            self.backend.key_up(id);
+        }
     }
 
     /// A dropped session gets one automatic retry. A failed attempt leaves the
@@ -1265,10 +1299,17 @@ impl SessionWindow {
     }
 
     fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if !self.toolbar_visible || matches!(self.state, State::Closed { .. }) {
+        if matches!(self.state, State::Closed { .. }) {
             return div().into_any_element();
         }
+        if !self.toolbar_visible {
+            if !self.toolbar_collapsed {
+                return div().into_any_element();
+            }
+            return self.toolbar_reveal(cx);
+        }
         let fullscreen = window.is_fullscreen();
+        let connected = matches!(self.state, State::Connected);
         div()
             .absolute()
             .top(px(12.))
@@ -1301,6 +1342,8 @@ impl SessionWindow {
                             this.schedule_toolbar_hide(cx);
                         }
                     }))
+                    .child(toolbar_collapse_button(cx))
+                    .child(divider())
                     .child(toolbar_button("Auto", 0, self.scale == ScaleMode::Auto, cx))
                     .child(toolbar_button(
                         "1:1",
@@ -1320,8 +1363,45 @@ impl SessionWindow {
                         cx,
                     ))
                     .child(divider())
+                    .children(connected.then(|| toolbar_button("Ctrl+Alt+Del", 5, false, cx)))
                     .child(toolbar_button("Info", 3, self.info_open, cx))
                     .child(toolbar_button("Disconnect", 4, false, cx)),
+            )
+            .into_any_element()
+    }
+
+    /// A small top-centre handle that expands the toolbar while collapsed.
+    fn toolbar_reveal(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .absolute()
+            .top(px(0.))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .id("session-toolbar-reveal")
+                    .occlude()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(56.))
+                    .h(px(20.))
+                    .rounded_b_full()
+                    .bg(rgba(0x151518cc))
+                    .border_1()
+                    .border_color(rgba(0xffffff14))
+                    .shadow_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgba(0x25252be6)))
+                    .on_click(cx.listener(|this, _, _, cx| this.expand_toolbar(cx)))
+                    .child(
+                        svg()
+                            .path("icons/chevron-down.svg")
+                            .size(px(14.))
+                            .text_color(theme::SESSION_TEXT_SECONDARY),
+                    ),
             )
             .into_any_element()
     }
@@ -1739,9 +1819,33 @@ fn toolbar_button(
                 this.backend.disconnect();
                 window.remove_window();
             }
+            5 => this.send_ctrl_alt_del(),
             _ => {}
         }))
         .child(label)
+        .into_any_element()
+}
+
+/// Collapses the toolbar to the top-centre handle. An icon rather than a
+/// word, matching the window controls and the remote-desktop toolbars this
+/// session chrome lives beside.
+fn toolbar_collapse_button(cx: &mut Context<SessionWindow>) -> AnyElement {
+    div()
+        .id("session-toolbar-collapse")
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(28.))
+        .rounded_full()
+        .cursor_pointer()
+        .hover(|s| s.bg(rgba(0xffffff14)))
+        .on_click(cx.listener(|this, _, _, cx| this.collapse_toolbar(cx)))
+        .child(
+            svg()
+                .path("icons/chevron-up.svg")
+                .size(px(14.))
+                .text_color(theme::SESSION_TEXT_SECONDARY),
+        )
         .into_any_element()
 }
 
@@ -1878,6 +1982,60 @@ fn remote_point_in_layout(
         ((x - layout.x) / layout.scale).clamp(0.0, desktop.0 - 1.0) as i32,
         ((y - layout.y) / layout.scale).clamp(0.0, desktop.1 - 1.0) as i32,
     ))
+}
+
+/// The blocking question shown for a fingerprint that is not the one this
+/// address was trusted with, worded by what kind of difference it is.
+fn trust_prompt(
+    identity: Identity,
+    matching_address: &str,
+    fingerprint: &str,
+    label: &str,
+) -> (String, String) {
+    match identity {
+        Identity::New => (
+            "Unrecognised server".to_string(),
+            format!(
+                "This client has not seen this server before. Check the key before trusting it.\n\n{label}\n{fingerprint}"
+            ),
+        ),
+        Identity::Changed => (
+            "Server key changed".to_string(),
+            format!(
+                "The key is different from the one this address was trusted with. That can be a reinstalled server, or something impersonating it.\n\n{label}\n{fingerprint}"
+            ),
+        ),
+        Identity::MatchesAnother => (
+            "Server key seen elsewhere".to_string(),
+            format!(
+                "The same key is already trusted for {matching_address}.\n\n{label}\n{fingerprint}"
+            ),
+        ),
+        _ => (
+            "Verify server identity".to_string(),
+            format!("{label}\n{fingerprint}"),
+        ),
+    }
+}
+
+/// TigerVNC's RSA-AES host-key question prints the key's fingerprint in
+/// its text as `Fingerprint: xx-xx-…`, in RealVNC's format. A fingerprint
+/// on that line is the identity the same pin store can answer; anything
+/// else stays a plain question with no pin.
+fn question_fingerprint(title: &str, text: &str) -> Option<String> {
+    if title != "Verify server key" {
+        return None;
+    }
+    let fingerprint = text.lines().find_map(|line| {
+        line.trim_start()
+            .strip_prefix("Fingerprint:")
+            .map(str::trim)
+    })?;
+    let hex = fingerprint
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .count();
+    (hex >= 16).then(|| fingerprint.to_string())
 }
 
 /// Authentication failures arrive as backend-specific English text. Match the
@@ -2024,6 +2182,41 @@ mod tests {
         assert!(looks_like_auth_failure("Invalid password"));
         assert!(!looks_like_auth_failure("Connection refused"));
         assert!(!looks_like_auth_failure("Authentication cancelled"));
+    }
+
+    #[test]
+    fn tigervnc_host_key_fingerprint_is_read_from_the_question() {
+        let text = "The server has provided the following identifying information:\n\nFingerprint: 1a-2b-3c-4d-5e-6f-70-81\n\nDo you want to continue connecting to this server?";
+        assert_eq!(
+            question_fingerprint("Verify server key", text).as_deref(),
+            Some("1a-2b-3c-4d-5e-6f-70-81")
+        );
+        assert_eq!(
+            question_fingerprint("Verify server key", "no fingerprint"),
+            None
+        );
+        assert_eq!(question_fingerprint("Other title", text), None);
+        assert_eq!(
+            question_fingerprint("Verify server key", "Fingerprint: 1a-2b"),
+            None
+        );
+    }
+
+    #[test]
+    fn ctrl_alt_del_is_control_alt_delete() {
+        assert_eq!(
+            CTRL_ALT_DEL_KEYS.map(|(_, keysym)| keysym),
+            [keys::CONTROL_L, keys::ALT_L, keys::DELETE]
+        );
+        assert_eq!(keys::DELETE, 0xffff);
+        assert!(CTRL_ALT_DEL_KEYS.iter().all(|(id, _)| *id < 0));
+        for (index, (id, _)) in CTRL_ALT_DEL_KEYS.iter().enumerate() {
+            assert!(
+                !CTRL_ALT_DEL_KEYS[..index]
+                    .iter()
+                    .any(|(other, _)| other == id)
+            );
+        }
     }
 }
 

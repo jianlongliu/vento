@@ -2242,7 +2242,27 @@ impl VentoxApp {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.))
-                                    .child(ghost_button("Cancel", cx))
+                                    .child(
+                                        div()
+                                            .id("cancel-connection")
+                                            .flex()
+                                            .items_center()
+                                            .h(px(32.))
+                                            .px(px(14.))
+                                            .rounded_lg()
+                                            .bg(theme::surface())
+                                            .border_1()
+                                            .border_color(theme::border())
+                                            .hover(|s| s.bg(theme::surface_hover()))
+                                            .cursor_pointer()
+                                            .text_size(theme::TEXT_CONTROL)
+                                            .font_weight(theme::WEIGHT_MEDIUM)
+                                            .text_color(theme::text_secondary())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.close_editor(cx)
+                                            }))
+                                            .child("Cancel"),
+                                    )
                                     .child(
                                         div()
                                             .id("save-connection")
@@ -3433,6 +3453,18 @@ fn protocol_chip(protocol: Protocol) -> impl IntoElement {
         .child(protocol.label())
 }
 
+/// The large, clipped card watermark names the protocol family rather than a
+/// concrete backend: three VNC backends should not read as three different
+/// products, and a short mark fits every card size without losing letters.
+fn protocol_watermark(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::VncRust | Protocol::VncLibVnc | Protocol::VncTigerVnc => "VNC",
+        Protocol::RdpFreeRdp | Protocol::RdpIronRdp => "RDP",
+        Protocol::Spice => "VM",
+        Protocol::RustDesk => "RD",
+    }
+}
+
 fn protocol_family(protocol: Protocol) -> AnyElement {
     div()
         .flex()
@@ -3464,7 +3496,7 @@ fn preview(connection: &Connection, height: gpui::Pixels) -> impl IntoElement {
                 .text_size(px(f32::from(height)))
                 .font_weight(theme::WEIGHT_BOLD)
                 .text_color(theme::fade(color, 0.08))
-                .child(connection.protocol.label()),
+                .child(protocol_watermark(connection.protocol)),
         )
         .when(connection.pinned, |s| {
             s.child(
@@ -3705,22 +3737,6 @@ fn close_button(cx: &mut Context<VentoxApp>) -> impl IntoElement {
         .child("✕")
 }
 
-fn ghost_button(label: &'static str, cx: &mut Context<VentoxApp>) -> impl IntoElement {
-    div()
-        .id("cancel")
-        .flex()
-        .items_center()
-        .h(px(32.))
-        .px(px(14.))
-        .rounded_lg()
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::surface_hover()))
-        .text_size(theme::TEXT_CONTROL)
-        .text_color(theme::text_secondary())
-        .on_click(cx.listener(|this, _, _, cx| this.close_editor(cx)))
-        .child(label)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3810,5 +3826,17 @@ mod tests {
         ));
         assert!(connections[0].group.is_none());
         assert_eq!(groups, vec!["Home"]);
+    }
+
+    #[test]
+    fn card_watermarks_use_the_protocol_family() {
+        for protocol in Protocol::VNC_IMPLEMENTATIONS {
+            assert_eq!(protocol_watermark(protocol), "VNC");
+        }
+        for protocol in Protocol::RDP_IMPLEMENTATIONS {
+            assert_eq!(protocol_watermark(protocol), "RDP");
+        }
+        assert_eq!(protocol_watermark(Protocol::Spice), "VM");
+        assert_eq!(protocol_watermark(Protocol::RustDesk), "RD");
     }
 }

@@ -14,9 +14,9 @@ The repository also contains the upstream Vento sources under `backends/`, the o
 
 ## Project status / 项目状态
 
-Ventox is an experimental VNC viewer for Arch Linux and a vibe-coding project. Many features have not been verified in real-world use; treat it as work in progress.
+Ventox is an experimental VNC, RDP and SPICE client for Arch Linux and a vibe-coding project. Many features have not been verified in real-world use; treat it as work in progress.
 
-Ventox 是一个面向 Arch Linux 的实验性 VNC Viewer，也是一个 vibe coding 项目。大量功能尚未在真实环境中验证，请把它当作仍在进行中的作品。
+Ventox 是一个面向 Arch Linux 的实验性 VNC、RDP、SPICE 客户端，也是一个 vibe coding 项目。大量功能尚未在真实环境中验证，请把它当作仍在进行中的作品。
 
 ## Install / 安装
 
@@ -69,9 +69,9 @@ The connection manager supports saved connections grouped into sections, Quick C
 
 连接管理器支持保存连接、按分组分区显示、快速连接、Connect / Edit / Pin to top（或 Unpin）/ Delete 右键菜单，以及每个连接独立的剪贴板和键盘选项。分组可在 Connections 标题旁新建，并在每个分组标题上重命名或删除；把机器卡片或侧边栏条目拖到分组上即可移动，拖到 Default 即可取消分组。编辑器可以只保存不连接。删除分组不会删除机器，机器会回到 Default。右下角的 S/M/L 卡片尺寸滑杆会写入 Settings。置顶的连接排在最前，卡片上会显示书签角标。FreeRDP 连接另有 Admin session（`/admin`）开关，用于连接控制台会话。密码可以随连接保存，并以加密形式落盘。Settings > Data 可以导入或导出连接，两者都使用系统文件选择器（XDG desktop portal）。
 
-In a session, `Ctrl+I` toggles the information panel. The password prompt takes focus automatically; Enter submits and Escape cancels.
+In a session, `Ctrl+I` toggles the information panel. The floating toolbar has `Ctrl+Alt+Del` for Windows servers and a collapse chevron at its left edge; while collapsed, a top-centre chevron handle expands it again. The password prompt takes focus automatically; Enter submits and Escape cancels. A server key is pinned on first Trust (TigerVNC RSA-AES host keys included): a matching key connects silently, a changed key is asked about again, and anonymous TLS with no fingerprint is asked every time.
 
-会话中按 `Ctrl+I` 切换信息面板。密码提示会自动获得焦点；回车提交，Esc 取消。
+会话中按 `Ctrl+I` 切换信息面板。浮动工具栏带 `Ctrl+Alt+Del`（适合 Windows Server）和左缘的折叠箭头；这样收起后，顶部中间的箭头把手可重新展开。密码提示会自动获得焦点；回车提交，Esc 取消。服务器 key 在首次 Trust 时固定（TigerVNC RSA-AES host key 同样适用）：匹配的 key 静默连接，key 变了会再次询问；没有指纹的匿名 TLS 仍每次询问。
 
 ## Configuration / 配置
 
